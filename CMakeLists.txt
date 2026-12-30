@@ -27,7 +27,11 @@ configure_file(
 set(CORE_SOURCES
   src/data/state_store.cpp
   src/data/sfo_parser.cpp
+  src/data/psp_media.cpp
+  src/data/trophy_reader.cpp
+  src/data/presets.cpp
   src/data/library.cpp
+  src/theme/theme_loader.cpp
   src/platform/return_plugins.cpp
   src/render/image_loader.cpp
   src/render/font_atlas.cpp
@@ -65,6 +69,7 @@ if(VITA)
     SceGxm_stub
     SceSysmodule_stub
     SceCommonDialog_stub
+    SceSqlite_stub
     SceCtrl_stub
     SceTouch_stub
     SceAppMgr_stub
@@ -138,6 +143,9 @@ else()
     tests/test_core.cpp
     src/data/state_store.cpp
     src/data/sfo_parser.cpp
+    src/data/psp_media.cpp
+    src/data/presets.cpp
+    src/theme/theme_loader.cpp
     src/platform/return_plugins.cpp
   )
   target_compile_options(cocoon_tests PRIVATE -Wall -Wextra)

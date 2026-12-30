@@ -1,20 +1,25 @@
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <vector>
 
 #include "core/config.hpp"
+#include "data/presets.hpp"
+#include "data/psp_media.hpp"
 #include "data/sfo_parser.hpp"
 #include "data/state_store.hpp"
 #include "platform/return_plugins.hpp"
+#include "theme/theme_loader.hpp"
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); std::exit(1); } } while (0)
 
 using namespace cocoon;
 
-static std::vector<uint8_t> make_fake_sfo(const std::string& title, const std::string& tid) {
-    // Minimal valid PSF/SFO binary with 2 UTF-8 string entries: TITLE and TITLE_ID
+static std::vector<uint8_t> make_fake_sfo(const std::string& title, const std::string& tid,
+                                          const std::string& cat = "GD") {
     std::vector<uint8_t> keys;
     auto push_str = [&](std::vector<uint8_t>& buf, const std::string& s) -> uint32_t {
         uint32_t off = static_cast<uint32_t>(buf.size());
@@ -24,13 +29,15 @@ static std::vector<uint8_t> make_fake_sfo(const std::string& title, const std::s
     };
     uint32_t k_title = push_str(keys, "TITLE");
     uint32_t k_tid = push_str(keys, "TITLE_ID");
+    uint32_t k_cat = push_str(keys, "CATEGORY");
     while (keys.size() % 4 != 0) keys.push_back(0);
 
     std::vector<uint8_t> vals;
     uint32_t v_title = push_str(vals, title);
     uint32_t v_tid = push_str(vals, tid);
+    uint32_t v_cat = push_str(vals, cat);
 
-    uint32_t key_table_off = 20 + 2 * 16;
+    uint32_t key_table_off = 20 + 3 * 16;
     uint32_t data_table_off = key_table_off + static_cast<uint32_t>(keys.size());
 
     std::vector<uint8_t> out(data_table_off + vals.size(), 0);
@@ -49,25 +56,93 @@ static std::vector<uint8_t> make_fake_sfo(const std::string& title, const std::s
     wr32(4, 0x00000101);
     wr32(8, key_table_off);
     wr32(12, data_table_off);
-    wr32(16, 2);
+    wr32(16, 3);
 
-    // Entry 0: TITLE
-    wr16(20 + 0, static_cast<uint16_t>(k_title));
-    wr16(20 + 2, 0x0204);
-    wr32(20 + 4, static_cast<uint32_t>(title.size() + 1));
-    wr32(20 + 8, static_cast<uint32_t>(title.size() + 1));
-    wr32(20 + 12, v_title);
-
-    // Entry 1: TITLE_ID
-    wr16(36 + 0, static_cast<uint16_t>(k_tid));
-    wr16(36 + 2, 0x0204);
-    wr32(36 + 4, static_cast<uint32_t>(tid.size() + 1));
-    wr32(36 + 8, static_cast<uint32_t>(tid.size() + 1));
-    wr32(36 + 12, v_tid);
+    auto write_ent = [&](size_t idx, uint32_t ko, uint32_t len, uint32_t vo) {
+        size_t p = 20 + idx * 16;
+        wr16(p + 0, static_cast<uint16_t>(ko));
+        wr16(p + 2, 0x0204);
+        wr32(p + 4, len);
+        wr32(p + 8, len);
+        wr32(p + 12, vo);
+    };
+    write_ent(0, k_title, static_cast<uint32_t>(title.size() + 1), v_title);
+    write_ent(1, k_tid, static_cast<uint32_t>(tid.size() + 1), v_tid);
+    write_ent(2, k_cat, static_cast<uint32_t>(cat.size() + 1), v_cat);
 
     std::memcpy(out.data() + key_table_off, keys.data(), keys.size());
     std::memcpy(out.data() + data_table_off, vals.data(), vals.size());
     return out;
+}
+
+static void write_synthetic_pbp(const std::string& path,
+                                const std::vector<uint8_t>& sfo,
+                                const std::vector<uint8_t>& icon_png) {
+    uint8_t hdr[40]{};
+    hdr[0] = 0x00; hdr[1] = 'P'; hdr[2] = 'B'; hdr[3] = 'P';
+    uint32_t off0 = 40;
+    uint32_t off1 = off0 + static_cast<uint32_t>(sfo.size());
+    uint32_t off2 = off1 + static_cast<uint32_t>(icon_png.size());
+    auto wr32 = [&](size_t p, uint32_t v) {
+        hdr[p] = static_cast<uint8_t>(v & 0xFF);
+        hdr[p + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+        hdr[p + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+        hdr[p + 3] = static_cast<uint8_t>((v >> 24) & 0xFF);
+    };
+    wr32(8, off0);
+    wr32(12, off1);
+    for (int i = 2; i < 8; ++i) wr32(8 + i * 4, off2);
+
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    ofs.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    ofs.write(reinterpret_cast<const char*>(sfo.data()), static_cast<std::streamsize>(sfo.size()));
+    ofs.write(reinterpret_cast<const char*>(icon_png.data()), static_cast<std::streamsize>(icon_png.size()));
+}
+
+static void write_synthetic_psp_iso(const std::string& path,
+                                    const std::vector<uint8_t>& sfo,
+                                    const std::vector<uint8_t>& icon_png) {
+    // Minimal ISO-9660 with 22 sectors (45 KiB):
+    // Sector 16: PVD -> root dir at sector 17
+    // Sector 17: root dir containing PSP_GAME -> sector 18
+    // Sector 18: PSP_GAME dir containing PARAM.SFO (sector 19) & ICON0.PNG (sector 20)
+    std::vector<uint8_t> iso(22 * 2048, 0);
+    auto wr32 = [&](size_t p, uint32_t v) {
+        iso[p] = static_cast<uint8_t>(v & 0xFF);
+        iso[p + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+        iso[p + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+        iso[p + 3] = static_cast<uint8_t>((v >> 24) & 0xFF);
+    };
+    auto add_dir_rec = [&](size_t& pos, const std::string& name, uint32_t lba, uint32_t sz, bool is_dir) {
+        uint8_t rec_len = static_cast<uint8_t>(33 + name.size() + ((name.size() % 2 == 0) ? 1 : 0));
+        iso[pos] = rec_len;
+        wr32(pos + 2, lba);
+        wr32(pos + 10, sz);
+        iso[pos + 25] = is_dir ? 0x02 : 0x00;
+        iso[pos + 32] = static_cast<uint8_t>(name.size());
+        std::memcpy(&iso[pos + 33], name.data(), name.size());
+        pos += rec_len;
+    };
+
+    // PVD at sector 16
+    size_t pvd = 16 * 2048;
+    iso[pvd + 0] = 1;
+    std::memcpy(&iso[pvd + 1], "CD001", 5);
+    wr32(pvd + 156 + 2, 17);
+    wr32(pvd + 156 + 10, 2048);
+
+    size_t root = 17 * 2048;
+    add_dir_rec(root, "PSP_GAME", 18, 2048, true);
+
+    size_t pg = 18 * 2048;
+    add_dir_rec(pg, "PARAM.SFO;1", 19, static_cast<uint32_t>(sfo.size()), false);
+    add_dir_rec(pg, "ICON0.PNG;1", 20, static_cast<uint32_t>(icon_png.size()), false);
+
+    std::memcpy(&iso[19 * 2048], sfo.data(), sfo.size());
+    std::memcpy(&iso[20 * 2048], icon_png.data(), icon_png.size());
+
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    ofs.write(reinterpret_cast<const char*>(iso.data()), static_cast<std::streamsize>(iso.size()));
 }
 
 int main() {
@@ -103,25 +178,31 @@ int main() {
     // 4. Launch URI builders
     CHECK(build_vita_app_uri("PCSA00011") == "psgm:play?titleid=PCSA00011");
     CHECK(build_retroarch_uri("gpsp_libretro", "ux0:roms/gba/Game.gba") ==
-           "psgm:play?titleid=RETROVITA&param=app0:/gpsp_libretro.self&param2=ux0:roms/gba/Game.gba");
+          "psgm:play?titleid=RETROVITA&param=app0:/gpsp_libretro.self&param2=ux0:roms/gba/Game.gba");
     CHECK(build_emu4vita_uri("gpsp", "ux0:roms/gba/A & B.gba") ==
-           "psgm:play?titleid=EMU4VPLUS&core=gpsp&rom=ux0:roms/gba/A%20%26%20B.gba");
+          "psgm:play?titleid=EMU4VPLUS&core=gpsp&rom=ux0:roms/gba/A%20%26%20B.gba");
 
-    // 5. Return-plugin mutual exclusion guard (VAL vs Return-to-Launcher)
+    // 5. Return-plugin mutual exclusion guard & RTL theme generator
     CHECK(detect_return_plugin_from_tai_config("*main\nur0:tai/VitaAutoLauncher.suprx\n") ==
-           ReturnPluginStatus::VitaAutoLauncher);
+          ReturnPluginStatus::VitaAutoLauncher);
     CHECK(detect_return_plugin_from_tai_config("*main\nur0:tai/return-to-launcher.suprx\n") ==
-           ReturnPluginStatus::ReturnToLauncher);
+          ReturnPluginStatus::ReturnToLauncher);
     CHECK(detect_return_plugin_from_tai_config(
-               "*KERNEL\nur0:tai/ValCover.skprx\n*main\nur0:tai/VitaAutoLauncher.suprx\nur0:tai/return-to-launcher.suprx\n") ==
-           ReturnPluginStatus::ConflictBothInstalled);
+              "*KERNEL\nur0:tai/ValCover.skprx\n*main\nur0:tai/VitaAutoLauncher.suprx\nur0:tai/return-to-launcher.suprx\n") ==
+          ReturnPluginStatus::ConflictBothInstalled);
     CHECK(detect_return_plugin_from_tai_config("# ur0:tai/VitaAutoLauncher.suprx\n*main\n") ==
-           ReturnPluginStatus::None);
+          ReturnPluginStatus::None);
 
     auto played = parse_val_played_log("PCSA00011 420\nINVALID 10\nPCSE00120 1800\n");
     CHECK(played.size() == 2);
     CHECK(played[0].first == "PCSA00011" && played[0].second == 420);
     CHECK(played[1].first == "PCSE00120" && played[1].second == 1800);
+
+    std::string rtl_ini = build_rtl_theme_ini("Cocoon", 2, Color::from_hex(0x121829),
+                                              Color::from_hex(0x4F8EF7), Color::from_hex(0xFFFFFF));
+    CHECK(rtl_ini.find("name=Cocoon") != std::string::npos);
+    CHECK(rtl_ini.find("bg_color=#121829") != std::string::npos);
+    CHECK(rtl_ini.find("accent_color=#4F8EF7") != std::string::npos);
 
     // 6. Atomic state save & restore across launches
     std::string tmp_dir = "/tmp/cocoon_vita_test_state";
@@ -157,7 +238,65 @@ int main() {
     CHECK(st_in.docket_expanded == true);
     CHECK(st_in.last_launched_title == "Midnight Persona");
 
+    // 7. Synthetic PSP ISO-9660 + PS1 EBOOT.PBP embedded PARAM.SFO & ICON0.PNG extraction
+    std::vector<uint8_t> fake_png = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01, 0x02};
+    auto psp_sfo = make_fake_sfo("Valkyria Tactics", "ULUS10566", "UG");
+    auto ps1_sfo = make_fake_sfo("Symphony Castle", "SLUS00594", "ME");
+
+    std::string iso_path = tmp_dir + "/test_psp.iso";
+    std::string pbp_path = tmp_dir + "/EBOOT.PBP";
+    std::string cache_dir = tmp_dir + "/psp_cache";
+    write_synthetic_psp_iso(iso_path, psp_sfo, fake_png);
+    write_synthetic_pbp(pbp_path, ps1_sfo, fake_png);
+
+    ExtractedPspMedia iso_med{};
+    CHECK(extract_iso_psp_media(iso_path, cache_dir, "valkyria", iso_med));
+    CHECK(iso_med.sfo.title == "Valkyria Tactics");
+    CHECK(iso_med.sfo.title_id == "ULUS10566");
+    CHECK(std::filesystem::exists(iso_med.icon0_path));
+
+    ExtractedPspMedia pbp_med{};
+    CHECK(extract_pbp_media(pbp_path, cache_dir, "symphony", pbp_med));
+    CHECK(pbp_med.sfo.title == "Symphony Castle");
+    CHECK(pbp_med.sfo.category == "ME");
+    CHECK(std::filesystem::exists(pbp_med.icon0_path));
+
+    // 8. Cocoon theme.json parser & palette override
+    const std::string sample_theme_json = R"({
+      "name": "Midnight Sakura",
+      "author": "TestAuthor",
+      "version": "1.2.0",
+      "theme_mode": "OLED",
+      "color_scheme": {
+        "background_gradient_start": "#100818",
+        "accent_gradient_start": "#FF66AA",
+        "text_primary": "#FFF0F5"
+      },
+      "settings": {
+        "surface_material": "SOLID",
+        "dock_on_top": true
+      }
+    })";
+    CustomThemeDef tdef{};
+    CHECK(parse_cocoon_theme_json(sample_theme_json, tmp_dir, "midnight-sakura", tdef));
+    CHECK(tdef.name == "Midnight Sakura");
+    CHECK(tdef.theme_mode.has_value() && *tdef.theme_mode == ThemeMode::Oled);
+    CHECK(tdef.surface_material.has_value() && *tdef.surface_material == SurfaceMaterial::Solid);
+    CHECK(tdef.dock_on_top.has_value() && *tdef.dock_on_top == true);
+    ThemePalette pal = resolve_palette(ThemeMode::Dark, 0);
+    apply_custom_theme_palette(tdef, pal);
+    CHECK(std::abs(pal.accent_start.r - 1.0f) < 0.01f);
+
+    // 9. Home Presets round-trip persistence
+    auto presets = default_home_presets();
+    presets.push_back(capture_preset_from_settings("My Vita Preset", s_out));
+    CHECK(save_home_presets(tmp_dir, presets));
+    auto loaded_presets = load_home_presets(tmp_dir);
+    CHECK(loaded_presets.size() == presets.size());
+    CHECK(loaded_presets.back().name == "My Vita Preset");
+    CHECK(loaded_presets.back().one_row_style == OneRowStyle::CoverFlow);
+
     std::filesystem::remove_all(tmp_dir);
-    std::printf("ALL COCOON CORE UNIT TESTS PASSED!\n");
+    std::printf("ALL 9 COCOON CORE UNIT TEST SUITES PASSED!\n");
     return 0;
 }

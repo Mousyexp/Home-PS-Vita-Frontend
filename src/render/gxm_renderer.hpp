@@ -15,8 +15,8 @@ namespace cocoon {
 
 // Native PS Vita SceGxm renderer implementing IRenderer.
 // Uses libvita2d solely for display/context/shader-patcher bootstrap and base 2D fallback;
-// custom shaders (starting with the Kawase blur proof-of-concept) load precompiled .gxp
-// binaries embedded in the VPK (compiled offline via tools/shaderc inside Vita3K).
+// custom shaders (Kawase blur + SDF Frosted Glass) load precompiled .gxp binaries embedded
+// in the VPK (compiled offline via tools/shaderc inside Vita3K).
 class GxmRenderer final : public IRenderer {
 public:
     GxmRenderer() = default;
@@ -52,8 +52,9 @@ public:
     void pop_clip() override;
 
     const char* backend_name() const override {
-        return blur_ready_ ? "PS Vita Native SceGxm (.gxp Blur Active)"
-                           : "PS Vita Native SceGxm (Solid Fallback - Compile .gxp)";
+        if (blur_ready_ && glass_ready_) return "PS Vita Native SceGxm (.gxp Blur + SDF Glass)";
+        if (blur_ready_) return "PS Vita Native SceGxm (.gxp Blur Active)";
+        return "PS Vita Native SceGxm (Solid Fallback - Compile .gxp)";
     }
 
 private:
@@ -63,7 +64,8 @@ private:
     };
 
     bool init_blur_gxp(const std::string& asset_root);
-    void shutdown_blur_gxp();
+    bool init_glass_gxp(const std::string& asset_root);
+    void shutdown_custom_gxp();
     void run_blur_pass(vita2d_texture* src, vita2d_texture* dst, float step_scale);
     void drain_deferred_frees(bool force_all);
     void apply_clip_stack();
@@ -73,7 +75,9 @@ private:
     bool in_main_scene_ = false;
     bool in_blur_capture_ = false;
     bool blur_ready_ = false;
+    bool glass_ready_ = false;
 
+    // Blur shader (.gxp)
     std::vector<uint8_t> blur_vp_bytes_;
     std::vector<uint8_t> blur_fp_bytes_;
     SceGxmShaderPatcherId blur_vp_id_ = nullptr;
@@ -81,6 +85,19 @@ private:
     SceGxmVertexProgram* blur_vp_ = nullptr;
     SceGxmFragmentProgram* blur_fp_ = nullptr;
     const SceGxmProgramParameter* blur_texel_param_ = nullptr;
+
+    // SDF Rounded Glass shader (.gxp)
+    std::vector<uint8_t> glass_vp_bytes_;
+    std::vector<uint8_t> glass_fp_bytes_;
+    SceGxmShaderPatcherId glass_vp_id_ = nullptr;
+    SceGxmShaderPatcherId glass_fp_id_ = nullptr;
+    SceGxmVertexProgram* glass_vp_ = nullptr;
+    SceGxmFragmentProgram* glass_fp_ = nullptr;
+    const SceGxmProgramParameter* glass_screen_param_ = nullptr;
+    const SceGxmProgramParameter* glass_rect_param_ = nullptr;
+    const SceGxmProgramParameter* glass_tint_param_ = nullptr;
+    const SceGxmProgramParameter* glass_rim_param_ = nullptr;
+    const SceGxmProgramParameter* glass_params_param_ = nullptr;
 
     vita2d_texture* blur_rt_[2]{nullptr, nullptr};
     SceUID blur_vb_uid_ = -1;

@@ -1,0 +1,16 @@
+// PS Vita Cg vertex shader for SDF rounded-rect Frosted Glass compositing.
+// Compiled offline inside Vita3K via tools/compile_shaders.sh -> shaders/gxp/glass_v.gxp.
+
+void main(
+    float2 a_pos : POSITION,
+    float2 a_uv  : TEXCOORD0,
+    uniform float2 u_screen_size,
+    float4 out v_pos : POSITION,
+    float2 out v_uv  : TEXCOORD0,
+    float2 out v_px  : TEXCOORD1
+) {
+    v_uv = a_uv;
+    v_px = a_pos;
+    float2 ndc = (a_pos / u_screen_size) * 2.0f - 1.0f;
+    v_pos = float4(ndc.x, -ndc.y, 0.0f, 1.0f);
+}

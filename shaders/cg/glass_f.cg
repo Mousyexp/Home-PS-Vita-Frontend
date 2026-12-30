@@ -1,0 +1,37 @@
+// PS Vita Cg fragment shader for SDF rounded-rect Frosted Glass compositing.
+// Samples the cached 240x136 Kawase-blurred backdrop with subtle edge refraction
+// and a crisp rounded rim highlight (matched 1:1 with shaders/glsl/quad.frag mode 3).
+// Compiled offline inside Vita3K via tools/compile_shaders.sh -> shaders/gxp/glass_f.gxp.
+
+float rounded_box_sdf(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + float2(r, r);
+    return length(max(q, float2(0.0f, 0.0f))) + min(max(q.x, q.y), 0.0f) - r;
+}
+
+float4 main(
+    float2 v_uv : TEXCOORD0,
+    float2 v_px : TEXCOORD1,
+    uniform sampler2D u_blur_tex : TEXUNIT0,
+    uniform float4 u_rect,
+    uniform float4 u_tint,
+    uniform float4 u_rim_color,
+    uniform float4 u_params // x=radius, y=screen_w, z=screen_h, w=refract_strength
+) : COLOR {
+    float2 half_size = u_rect.zw * 0.5f;
+    float2 center = u_rect.xy + half_size;
+    float r = min(u_params.x, min(half_size.x, half_size.y));
+
+    float dist = rounded_box_sdf(v_px - center, half_size, r);
+    float edge_alpha = 1.0f - smoothstep(-0.75f, 0.75f, dist);
+    if (edge_alpha <= 0.001f) discard;
+
+    float2 screen_uv = v_px / u_params.yz;
+    float2 rel = (v_px - center) / max(half_size, float2(1.0f, 1.0f));
+    float2 refract_uv = clamp(screen_uv + rel * u_params.w, float2(0.002f, 0.002f), float2(0.998f, 0.998f));
+
+    float3 bg = tex2D(u_blur_tex, refract_uv).rgb;
+    float3 tinted = lerp(bg, u_tint.rgb, u_tint.a);
+    float rim = smoothstep(-2.2f, -0.2f, dist) * u_rim_color.a;
+    float3 final_rgb = lerp(tinted, u_rim_color.rgb, rim);
+    return float4(final_rgb, edge_alpha);
+}

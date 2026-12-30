@@ -6,8 +6,11 @@
 
 #include "core/types.hpp"
 #include "data/library.hpp"
+#include "data/presets.hpp"
+#include "data/trophy_reader.hpp"
 #include "platform/platform.hpp"
 #include "render/renderer.hpp"
+#include "theme/theme_loader.hpp"
 #include "ui/theme.hpp"
 
 namespace cocoon {
@@ -21,6 +24,10 @@ enum class AppOverlay {
     AppDrawer,
     BlurPoc,
     MockRunningGame,
+    Presets,
+    LogPod,
+    PicnicPod,
+    QuickSettings,
 };
 
 struct StartupOptions {
@@ -29,6 +36,7 @@ struct StartupOptions {
     int force_grid_rows = 0;         // 0 = use saved/default
     int force_one_row_style = -1;    // -1 = use saved/default
     int force_overlay = -1;          // -1 = None
+    int force_info_tab = 0;          // 0..3 when forcing GameInfo
     int force_surface = -1;          // -1 = saved/default, 0=Glass, 1=Solid
     int force_theme = -1;            // -1 = saved/default, 0=Dark, 1=Light, 2=Oled
     std::string screenshot_path;
@@ -45,11 +53,19 @@ public:
     bool tick_and_render(float dt_sec);
 
 private:
+    struct TileHitBox {
+        Rect rect;
+        int item_index = 0;
+    };
+
     const std::vector<GameItem>& current_items() const;
     std::vector<GameItem>& current_items_mut();
     const GameItem* selected_item() const;
     TextureId get_texture(const std::string& path);
     TextureId get_icon(const std::string& name);
+
+    ThemePalette active_palette() const;
+    void refresh_selected_trophies();
 
     void rebuild_active_list();
     void restore_selection_from_state();
@@ -65,12 +81,17 @@ private:
     void handle_app_drawer_input(const InputState& in);
     void handle_blur_poc_input(const InputState& in);
     void handle_mock_running_input(const InputState& in);
+    void handle_presets_input(const InputState& in);
+    void handle_log_pod_input(const InputState& in);
+    void handle_picnic_pod_input(const InputState& in);
+    void handle_quick_settings_input(const InputState& in);
 
     void activate_selected_item(bool bypass_info);
     void launch_item(const GameItem& item);
     void enter_folder(const std::string& folder_id);
     void exit_folder();
     void cycle_zoom(int delta);
+    void export_rtl_theme_if_active();
 
     void render_backdrop(const ThemePalette& pal, bool for_blur_capture);
     void render_home(const ThemePalette& pal);
@@ -90,6 +111,10 @@ private:
     void render_app_drawer(const ThemePalette& pal);
     void render_blur_poc(const ThemePalette& pal);
     void render_mock_running(const ThemePalette& pal);
+    void render_presets_overlay(const ThemePalette& pal);
+    void render_log_pod(const ThemePalette& pal);
+    void render_picnic_pod(const ThemePalette& pal);
+    void render_quick_settings(const ThemePalette& pal);
     void render_toast(const ThemePalette& pal);
 
     IPlatform& platform_;
@@ -101,6 +126,18 @@ private:
     ReturnPluginStatus return_plugin_status_ = ReturnPluginStatus::None;
     LibraryData library_{};
     std::vector<GameItem> active_items_;
+
+    // Modular themes & Home presets
+    std::vector<CustomThemeDef> custom_themes_;
+    int active_custom_theme_idx_ = -1;  // -1 = Built-in
+    std::vector<HomePreset> presets_;
+
+    // Cached trophies for Game Info -> Achievements tab
+    std::string cached_trophy_game_id_;
+    TrophySetSummary cached_trophies_{};
+
+    // Cached screenshot paths for Picnic Pod
+    std::vector<std::pair<std::string, std::string>> picnic_shots_;  // (label, image_path)
 
     AppOverlay overlay_ = AppOverlay::None;
     bool focus_on_dock_ = false;
@@ -115,8 +152,15 @@ private:
     int menu_cursor_ = 0;
     int settings_cursor_ = 0;
     int drawer_cursor_ = 0;
+    int preset_cursor_ = 0;
+    int quick_cursor_ = 0;
+    int picnic_cursor_ = 0;
 
-    // Animated UI state (spring/lerp)
+    // Touch hit-boxes populated during Home render
+    std::vector<TileHitBox> last_tile_rects_;
+    Rect last_right_pill_rect_{};
+
+    // Animated UI state
     float anim_time_ = 0.0f;
     float cursor_x_ = 0.0f;
     float cursor_y_ = 0.0f;
@@ -130,6 +174,7 @@ private:
     std::string last_blur_hero_path_;
     ThemeMode last_blur_theme_ = ThemeMode::Dark;
     int last_blur_accent_ = -1;
+    int last_blur_custom_theme_ = -1;
     int blur_recompute_count_ = 0;
 
     // Mock launch/return state

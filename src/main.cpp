@@ -37,6 +37,8 @@ int main(int argc, char** argv) {
             opts.force_one_row_style = std::stoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--overlay") == 0 && i + 1 < argc) {
             opts.force_overlay = std::stoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--info-tab") == 0 && i + 1 < argc) {
+            opts.force_info_tab = std::stoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--surface") == 0 && i + 1 < argc) {
             opts.force_surface = std::stoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--theme") == 0 && i + 1 < argc) {

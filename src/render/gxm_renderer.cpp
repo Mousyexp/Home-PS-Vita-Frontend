@@ -15,7 +15,7 @@ namespace cocoon {
 
 namespace {
 
-struct BlurVertex {
+struct QuadVertex {
     float x, y;
     float u, v;
 };
@@ -67,11 +67,13 @@ GxmRenderer::~GxmRenderer() { shutdown(); }
 
 bool GxmRenderer::init(const std::string& asset_root) {
     if (initialized_) return true;
-    vita2d_init_advanced(2 * 1024 * 1024);
+    vita2d_init_advanced(3 * 1024 * 1024);
     vita2d_set_vblank_wait(1);
     initialized_ = true;
 
-    init_blur_gxp(asset_root);
+    if (init_blur_gxp(asset_root)) {
+        init_glass_gxp(asset_root);
+    }
     fonts_.init(asset_root + "/fonts/ui_regular.ttf", asset_root + "/fonts/ui_bold.ttf");
     return true;
 }
@@ -88,9 +90,7 @@ bool GxmRenderer::init_blur_gxp(const std::string& asset_root) {
 
     auto* vp_prog = reinterpret_cast<const SceGxmProgram*>(blur_vp_bytes_.data());
     auto* fp_prog = reinterpret_cast<const SceGxmProgram*>(blur_fp_bytes_.data());
-    if (sceGxmProgramCheck(vp_prog) != 0 || sceGxmProgramCheck(fp_prog) != 0) {
-        return false;
-    }
+    if (sceGxmProgramCheck(vp_prog) != 0 || sceGxmProgramCheck(fp_prog) != 0) return false;
 
     SceGxmShaderPatcher* patcher = vita2d_get_shader_patcher();
     if (!patcher) return false;
@@ -117,7 +117,7 @@ bool GxmRenderer::init_blur_gxp(const std::string& asset_root) {
     attrs[1].regIndex = sceGxmProgramParameterGetResourceIndex(param_uv);
 
     SceGxmVertexStream stream{};
-    stream.stride = sizeof(BlurVertex);
+    stream.stride = sizeof(QuadVertex);
     stream.indexSource = SCE_GXM_INDEX_SOURCE_INDEX_16BIT;
 
     if (sceGxmShaderPatcherCreateVertexProgram(
@@ -142,14 +142,14 @@ bool GxmRenderer::init_blur_gxp(const std::string& asset_root) {
         vita2d_texture_set_filters(blur_rt_[i], SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
     }
 
-    blur_vb_ = alloc_gxm_mem(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, sizeof(BlurVertex) * 4,
+    blur_vb_ = alloc_gxm_mem(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, sizeof(QuadVertex) * 4,
                              SCE_GXM_MEMORY_ATTRIB_READ, &blur_vb_uid_);
     void* ib_raw = alloc_gxm_mem(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, sizeof(uint16_t) * 6,
                                  SCE_GXM_MEMORY_ATTRIB_READ, &blur_ib_uid_);
     blur_ib_ = static_cast<uint16_t*>(ib_raw);
     if (!blur_vb_ || !blur_ib_) return false;
 
-    auto* verts = static_cast<BlurVertex*>(blur_vb_);
+    auto* verts = static_cast<QuadVertex*>(blur_vb_);
     verts[0] = {-1.0f,  1.0f, 0.0f, 0.0f};
     verts[1] = { 1.0f,  1.0f, 1.0f, 0.0f};
     verts[2] = { 1.0f, -1.0f, 1.0f, 1.0f};
@@ -161,10 +161,88 @@ bool GxmRenderer::init_blur_gxp(const std::string& asset_root) {
     return true;
 }
 
-void GxmRenderer::shutdown_blur_gxp() {
+bool GxmRenderer::init_glass_gxp(const std::string& asset_root) {
+    std::string vp_path = asset_root + "/../shaders/gxp/glass_v.gxp";
+    std::string fp_path = asset_root + "/../shaders/gxp/glass_f.gxp";
+    if (!load_binary_file(vp_path, glass_vp_bytes_)) {
+        if (!load_binary_file("app0:shaders/gxp/glass_v.gxp", glass_vp_bytes_)) return false;
+    }
+    if (!load_binary_file(fp_path, glass_fp_bytes_)) {
+        if (!load_binary_file("app0:shaders/gxp/glass_f.gxp", glass_fp_bytes_)) return false;
+    }
+
+    auto* vp_prog = reinterpret_cast<const SceGxmProgram*>(glass_vp_bytes_.data());
+    auto* fp_prog = reinterpret_cast<const SceGxmProgram*>(glass_fp_bytes_.data());
+    if (sceGxmProgramCheck(vp_prog) != 0 || sceGxmProgramCheck(fp_prog) != 0) return false;
+
+    SceGxmShaderPatcher* patcher = vita2d_get_shader_patcher();
+    if (!patcher) return false;
+
+    if (sceGxmShaderPatcherRegisterProgram(patcher, vp_prog, &glass_vp_id_) != 0) return false;
+    if (sceGxmShaderPatcherRegisterProgram(patcher, fp_prog, &glass_fp_id_) != 0) return false;
+
+    const SceGxmProgramParameter* param_pos = sceGxmProgramFindParameterByName(vp_prog, "a_pos");
+    const SceGxmProgramParameter* param_uv  = sceGxmProgramFindParameterByName(vp_prog, "a_uv");
+    glass_screen_param_ = sceGxmProgramFindParameterByName(vp_prog, "u_screen_size");
+    glass_rect_param_   = sceGxmProgramFindParameterByName(fp_prog, "u_rect");
+    glass_tint_param_   = sceGxmProgramFindParameterByName(fp_prog, "u_tint");
+    glass_rim_param_    = sceGxmProgramFindParameterByName(fp_prog, "u_rim_color");
+    glass_params_param_ = sceGxmProgramFindParameterByName(fp_prog, "u_params");
+    if (!param_pos || !param_uv || !glass_screen_param_ || !glass_rect_param_ ||
+        !glass_tint_param_ || !glass_rim_param_ || !glass_params_param_) {
+        return false;
+    }
+
+    SceGxmVertexAttribute attrs[2]{};
+    attrs[0].streamIndex = 0;
+    attrs[0].offset = 0;
+    attrs[0].format = SCE_GXM_ATTRIBUTE_FORMAT_F32;
+    attrs[0].componentCount = 2;
+    attrs[0].regIndex = sceGxmProgramParameterGetResourceIndex(param_pos);
+
+    attrs[1].streamIndex = 0;
+    attrs[1].offset = sizeof(float) * 2;
+    attrs[1].format = SCE_GXM_ATTRIBUTE_FORMAT_F32;
+    attrs[1].componentCount = 2;
+    attrs[1].regIndex = sceGxmProgramParameterGetResourceIndex(param_uv);
+
+    SceGxmVertexStream stream{};
+    stream.stride = sizeof(QuadVertex);
+    stream.indexSource = SCE_GXM_INDEX_SOURCE_INDEX_16BIT;
+
+    SceGxmBlendInfo blend{};
+    blend.colorFunc = SCE_GXM_BLEND_FUNC_ADD;
+    blend.alphaFunc = SCE_GXM_BLEND_FUNC_ADD;
+    blend.colorSrc = SCE_GXM_BLEND_FACTOR_SRC_ALPHA;
+    blend.colorDst = SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blend.alphaSrc = SCE_GXM_BLEND_FACTOR_ONE;
+    blend.alphaDst = SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blend.colorMask = SCE_GXM_COLOR_MASK_ALL;
+
+    if (sceGxmShaderPatcherCreateVertexProgram(
+            patcher, glass_vp_id_, attrs, 2, &stream, 1, &glass_vp_) != 0) {
+        return false;
+    }
+    if (sceGxmShaderPatcherCreateFragmentProgram(
+            patcher, glass_fp_id_, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4,
+            SCE_GXM_MULTISAMPLE_NONE, &blend, vp_prog, &glass_fp_) != 0) {
+        return false;
+    }
+
+    glass_ready_ = true;
+    return true;
+}
+
+void GxmRenderer::shutdown_custom_gxp() {
     blur_ready_ = false;
+    glass_ready_ = false;
     SceGxmShaderPatcher* patcher = vita2d_get_shader_patcher();
     if (patcher) {
+        if (glass_vp_) { sceGxmShaderPatcherReleaseVertexProgram(patcher, glass_vp_); glass_vp_ = nullptr; }
+        if (glass_fp_) { sceGxmShaderPatcherReleaseFragmentProgram(patcher, glass_fp_); glass_fp_ = nullptr; }
+        if (glass_vp_id_) { sceGxmShaderPatcherUnregisterProgram(patcher, glass_vp_id_); glass_vp_id_ = nullptr; }
+        if (glass_fp_id_) { sceGxmShaderPatcherUnregisterProgram(patcher, glass_fp_id_); glass_fp_id_ = nullptr; }
+
         if (blur_vp_) { sceGxmShaderPatcherReleaseVertexProgram(patcher, blur_vp_); blur_vp_ = nullptr; }
         if (blur_fp_) { sceGxmShaderPatcherReleaseFragmentProgram(patcher, blur_fp_); blur_fp_ = nullptr; }
         if (blur_vp_id_) { sceGxmShaderPatcherUnregisterProgram(patcher, blur_vp_id_); blur_vp_id_ = nullptr; }
@@ -191,7 +269,7 @@ void GxmRenderer::shutdown() {
     }
     textures_.clear();
     drain_deferred_frees(true);
-    shutdown_blur_gxp();
+    shutdown_custom_gxp();
     vita2d_fini();
     initialized_ = false;
 }
@@ -228,7 +306,7 @@ void GxmRenderer::drain_deferred_frees(bool force_all) {
 
 TextureId GxmRenderer::create_texture_rgba(int width, int height, const uint8_t* rgba_pixels) {
     if (width <= 0 || height <= 0 || !rgba_pixels) return kInvalidTexture;
-    // Place large textures (>=256 KiB) in CDRAM, small icons/glyphs in uncached user RAM.
+    // Large textures (>=256 KiB) in CDRAM, small icons/glyphs in uncached user RAM.
     const size_t approx_bytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
     vita2d_texture_set_alloc_memblock_type(
         approx_bytes >= (256u * 1024u)
@@ -308,11 +386,9 @@ void GxmRenderer::end_blur_capture_and_blur(float radius_scale) {
     in_blur_capture_ = false;
     vita2d_end_drawing();
 
-    // 2-pass Kawase blur on 240x136 targets
     run_blur_pass(blur_rt_[0], blur_rt_[1], 1.0f * radius_scale);
     run_blur_pass(blur_rt_[1], blur_rt_[0], 2.0f * radius_scale);
 
-    // Resume main 960x544 scene
     vita2d_start_drawing_advanced(nullptr, SCE_GXM_SCENE_VERTEX_WAIT_FOR_DEPENDENCY);
     in_main_scene_ = true;
     apply_clip_stack();
@@ -333,7 +409,6 @@ void GxmRenderer::draw_rect(Rect r, Color color, float corner_radius) {
         vita2d_draw_rectangle(m.x, m.y, m.w, m.h, c);
         return;
     }
-    // Crisp rounded rectangle from 3 rects + 4 corner circles
     vita2d_draw_rectangle(m.x + rad, m.y, m.w - 2.0f * rad, m.h, c);
     vita2d_draw_rectangle(m.x, m.y + rad, rad, m.h - 2.0f * rad, c);
     vita2d_draw_rectangle(m.x + m.w - rad, m.y + rad, rad, m.h - 2.0f * rad, c);
@@ -344,7 +419,6 @@ void GxmRenderer::draw_rect(Rect r, Color color, float corner_radius) {
 }
 
 void GxmRenderer::draw_gradient_rect(Rect r, Color top, Color bottom, float corner_radius) {
-    // Banded vertical gradient (8 bands) keeps draw call cost tiny and supports corner fade cleanly.
     constexpr int kBands = 8;
     float bh = r.h / kBands;
     for (int i = 0; i < kBands; ++i) {
@@ -385,7 +459,49 @@ void GxmRenderer::draw_textured_rect(Rect r, TextureId tex, Color tint, float co
 void GxmRenderer::draw_glass_panel(Rect r, Color tint, Color rim_color, float corner_radius,
                                    SurfaceMaterial material) {
     if (material == SurfaceMaterial::Glass && blur_ready_ && blur_rt_[0] && !in_blur_capture_) {
-        // Sample exact screen-space slice of the cached 240x136 blurred backdrop!
+        if (glass_ready_ && glass_vp_ && glass_fp_) {
+            // Hardware SDF rounded-rect Frosted Glass composite (.gxp)!
+            auto* verts = static_cast<QuadVertex*>(
+                vita2d_pool_memalign(sizeof(QuadVertex) * 4, sizeof(QuadVertex)));
+            if (verts) {
+                verts[0] = {r.x, r.y, 0.0f, 0.0f};
+                verts[1] = {r.x + r.w, r.y, 1.0f, 0.0f};
+                verts[2] = {r.x + r.w, r.y + r.h, 1.0f, 1.0f};
+                verts[3] = {r.x, r.y + r.h, 0.0f, 1.0f};
+
+                SceGxmContext* ctx = vita2d_get_context();
+                sceGxmSetVertexProgram(ctx, glass_vp_);
+                sceGxmSetFragmentProgram(ctx, glass_fp_);
+
+                void* vbuf = nullptr;
+                if (sceGxmReserveVertexDefaultUniformBuffer(ctx, &vbuf) == 0 && vbuf) {
+                    float scr[2] = {static_cast<float>(config::kScreenWidth),
+                                    static_cast<float>(config::kScreenHeight)};
+                    sceGxmSetUniformDataF(vbuf, glass_screen_param_, 0, 2, scr);
+                }
+                void* fbuf = nullptr;
+                if (sceGxmReserveFragmentDefaultUniformBuffer(ctx, &fbuf) == 0 && fbuf) {
+                    float rect_u[4] = {r.x, r.y, r.w, r.h};
+                    float tint_u[4] = {tint.r, tint.g, tint.b, tint.a};
+                    float rim_u[4]  = {rim_color.r, rim_color.g, rim_color.b, rim_color.a};
+                    float par_u[4]  = {corner_radius,
+                                       static_cast<float>(config::kScreenWidth),
+                                       static_cast<float>(config::kScreenHeight),
+                                       0.006f};
+                    sceGxmSetUniformDataF(fbuf, glass_rect_param_, 0, 4, rect_u);
+                    sceGxmSetUniformDataF(fbuf, glass_tint_param_, 0, 4, tint_u);
+                    sceGxmSetUniformDataF(fbuf, glass_rim_param_, 0, 4, rim_u);
+                    sceGxmSetUniformDataF(fbuf, glass_params_param_, 0, 4, par_u);
+                }
+
+                sceGxmSetFragmentTexture(ctx, 0, &blur_rt_[0]->gxm_tex);
+                sceGxmSetVertexStream(ctx, 0, verts);
+                sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, blur_ib_, 6);
+                return;
+            }
+        }
+
+        // Blur-only .gxp fallback (if blur_{v,f}.gxp compiled before glass_{v,f}.gxp)
         float sx = static_cast<float>(config::kBlurWidth) / config::kScreenWidth;
         float sy = static_cast<float>(config::kBlurHeight) / config::kScreenHeight;
         float tx = std::clamp(r.x * sx, 0.0f, static_cast<float>(config::kBlurWidth - 1));
@@ -412,12 +528,35 @@ void GxmRenderer::draw_glass_panel(Rect r, Color tint, Color rim_color, float co
 }
 
 void GxmRenderer::draw_quad_perspective(const Vec2 pts[4], TextureId tex, Color tint) {
-    // Bounding-box approximation via vita2d scaled draw for Cover Flow tilt
-    float min_x = std::min({pts[0].x, pts[1].x, pts[2].x, pts[3].x});
-    float max_x = std::max({pts[0].x, pts[1].x, pts[2].x, pts[3].x});
-    float min_y = std::min({pts[0].y, pts[1].y, pts[2].y, pts[3].y});
-    float max_y = std::max({pts[0].y, pts[1].y, pts[2].y, pts[3].y});
-    draw_textured_rect({min_x, min_y, max_x - min_x, max_y - min_y}, tex, tint, 0.0f);
+    auto it = textures_.find(tex);
+    if (it == textures_.end() || !it->second) return;
+    vita2d_texture* vt = it->second;
+    float tw = static_cast<float>(vita2d_texture_get_width(vt));
+    float th = static_cast<float>(vita2d_texture_get_height(vt));
+    if (tw <= 0 || th <= 0) return;
+
+    // Render smooth perspective-tapered vertical slices (12 strips) for real 3D Cover Flow tilt on Vita!
+    constexpr int kSlices = 12;
+    uint32_t abgr = tint.to_abgr8();
+    for (int s = 0; s < kSlices; ++s) {
+        float u0 = static_cast<float>(s) / kSlices;
+        float u1 = static_cast<float>(s + 1) / kSlices;
+        float um = (u0 + u1) * 0.5f;
+
+        float x0 = pts[0].x + (pts[1].x - pts[0].x) * u0;
+        float x1 = pts[0].x + (pts[1].x - pts[0].x) * u1;
+        float top_y = pts[0].y + (pts[1].y - pts[0].y) * um;
+        float bot_y = pts[3].y + (pts[2].y - pts[3].y) * um;
+
+        float sw = std::max(1.0f, x1 - x0 + 0.5f);
+        float sh = std::max(1.0f, bot_y - top_y);
+        float src_x = u0 * tw;
+        float src_w = std::max(1.0f, (u1 - u0) * tw);
+
+        vita2d_draw_texture_tint_part_scale(
+            vt, x0, top_y, src_x, 0.0f, src_w, th,
+            sw / src_w, sh / th, abgr);
+    }
 }
 
 float GxmRenderer::measure_text(std::string_view text, float size_px, bool bold) {

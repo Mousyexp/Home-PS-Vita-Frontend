@@ -8,6 +8,7 @@
 #include <unordered_map>
 
 #include "core/config.hpp"
+#include "data/psp_media.hpp"
 #include "data/sfo_parser.hpp"
 
 #ifdef __vita__
@@ -240,16 +241,18 @@ LibraryData build_mock_library(const std::string& asset_root) {
     return lib;
 }
 
-LibraryData scan_library(const std::string& asset_root, bool force_mock) {
+LibraryData scan_library(const std::string& asset_root, const std::string& data_root, bool force_mock) {
     if (force_mock) {
         return build_mock_library(asset_root);
     }
 
 #ifndef __vita__
+    (void)data_root;
     return build_mock_library(asset_root);
 #else
     LibraryData lib;
     lib.using_mock_data = false;
+    const std::string psp_cache = data_root + "/cache/psp";
 
     auto file_exists = [](const std::string& p) -> bool {
         SceIoStat st{};
@@ -299,7 +302,7 @@ LibraryData scan_library(const std::string& asset_root, bool force_mock) {
         sceIoDclose(dfd);
     }
 
-    // 2. Scan PSP ISO/CSO files under ux0:pspemu/ISO
+    // 2. Scan PSP ISO/CSO files under ux0:pspemu/ISO (with ISO-9660 embedded PARAM.SFO/ICON0/PIC1 extraction)
     {
         SceUID dfd = sceIoDopen("ux0:pspemu/ISO");
         if (dfd >= 0) {
@@ -308,18 +311,30 @@ LibraryData scan_library(const std::string& asset_root, bool force_mock) {
                 std::string name = ent.d_name;
                 std::string low = to_lower_str(name);
                 if (low.size() < 5) continue;
-                if (low.substr(low.size() - 4) != ".iso" && low.substr(low.size() - 4) != ".cso") continue;
+                bool is_iso = (low.substr(low.size() - 4) == ".iso");
+                bool is_cso = (low.substr(low.size() - 4) == ".cso");
+                if (!is_iso && !is_cso) continue;
+
+                std::string full_path = "ux0:pspemu/ISO/" + name;
+                std::string stem = name.substr(0, name.size() - 4);
+                ExtractedPspMedia media{};
+                if (is_iso) {
+                    extract_iso_psp_media(full_path, psp_cache, stem, media);
+                }
+
                 GameItem g;
                 g.id = "PSP:" + name;
-                g.title = name.substr(0, name.size() - 4);
+                g.title = !media.sfo.title.empty() ? media.sfo.title : stem;
                 g.subtitle = "PSP (Adrenaline)";
                 g.description = "PSP image in ux0:pspemu/ISO/";
                 g.platform = PlatformKind::Psp;
                 g.backend = LaunchBackend::AdrenalineAutorun;
-                g.title_id = "PSPEMUCFW";
-                g.rom_path = "ux0:pspemu/ISO/" + name;
-                g.cover_path = asset_root + "/placeholders/cover_psp_slate.png";
-                g.hero_path = asset_root + "/placeholders/hero_psp_slate.png";
+                g.title_id = !media.sfo.title_id.empty() ? media.sfo.title_id : "PSPEMUCFW";
+                g.rom_path = full_path;
+                g.cover_path = !media.icon0_path.empty() ? media.icon0_path
+                                                         : (asset_root + "/placeholders/cover_psp_slate.png");
+                g.hero_path = !media.pic1_path.empty() ? media.pic1_path
+                                                       : (asset_root + "/placeholders/hero_psp_slate.png");
                 g.accent_color = Color::from_hex(0x7B8BB2);
                 lib.games.push_back(std::move(g));
             }
@@ -327,7 +342,7 @@ LibraryData scan_library(const std::string& asset_root, bool force_mock) {
         }
     }
 
-    // 3. Scan PS1/PSP EBOOT.PBP under ux0:pspemu/PSP/GAME
+    // 3. Scan PS1/PSP EBOOT.PBP under ux0:pspemu/PSP/GAME (with embedded PARAM.SFO/ICON0/PIC1 extraction)
     {
         SceUID dfd = sceIoDopen("ux0:pspemu/PSP/GAME");
         if (dfd >= 0) {
@@ -338,20 +353,26 @@ LibraryData scan_library(const std::string& asset_root, bool force_mock) {
                 if (folder == "BOOT") continue;
                 std::string pbp = "ux0:pspemu/PSP/GAME/" + folder + "/EBOOT.PBP";
                 if (!file_exists(pbp)) continue;
-                SfoInfo sfo;
-                parse_pbp_sfo(pbp, sfo);
-                bool is_ps1 = (sfo.category == "ME");
+
+                ExtractedPspMedia media{};
+                extract_pbp_media(pbp, psp_cache, "pbp_" + folder, media);
+                bool is_ps1 = (media.sfo.category == "ME");
+
                 GameItem g;
                 g.id = std::string(is_ps1 ? "PS1:" : "PSP:") + folder;
-                g.title = sfo.title.empty() ? folder : sfo.title;
+                g.title = !media.sfo.title.empty() ? media.sfo.title : folder;
                 g.subtitle = is_ps1 ? "PS1 (Adrenaline)" : "PSP EBOOT";
                 g.description = "PBP title in ux0:pspemu/PSP/GAME/" + folder;
                 g.platform = is_ps1 ? PlatformKind::Ps1 : PlatformKind::Psp;
                 g.backend = LaunchBackend::AdrenalineAutorun;
-                g.title_id = "PSPEMUCFW";
+                g.title_id = !media.sfo.title_id.empty() ? media.sfo.title_id : "PSPEMUCFW";
                 g.rom_path = pbp;
-                g.cover_path = asset_root + (is_ps1 ? "/placeholders/cover_ps1_amber.png" : "/placeholders/cover_psp_slate.png");
-                g.hero_path = asset_root + (is_ps1 ? "/placeholders/hero_ps1_amber.png" : "/placeholders/hero_psp_slate.png");
+                g.cover_path = !media.icon0_path.empty()
+                    ? media.icon0_path
+                    : (asset_root + (is_ps1 ? "/placeholders/cover_ps1_amber.png" : "/placeholders/cover_psp_slate.png"));
+                g.hero_path = !media.pic1_path.empty()
+                    ? media.pic1_path
+                    : (asset_root + (is_ps1 ? "/placeholders/hero_ps1_amber.png" : "/placeholders/hero_psp_slate.png"));
                 g.accent_color = is_ps1 ? Color::from_hex(0xE68A4C) : Color::from_hex(0x7B8BB2);
                 lib.games.push_back(std::move(g));
             }

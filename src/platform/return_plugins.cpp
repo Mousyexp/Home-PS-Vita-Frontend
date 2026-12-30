@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <sstream>
 
 namespace cocoon {
@@ -71,6 +72,33 @@ std::vector<std::pair<std::string, int>> parse_val_played_log(const std::string&
         }
     }
     return entries;
+}
+
+std::string build_rtl_theme_ini(const std::string& display_name,
+                                int theme_version,
+                                Color bg_color,
+                                Color accent_color,
+                                Color text_color) {
+    auto hex_rgb = [](Color c) -> std::string {
+        auto u8 = [](float f) -> unsigned {
+            if (f <= 0.0f) return 0u;
+            if (f >= 1.0f) return 255u;
+            return static_cast<unsigned>(f * 255.0f + 0.5f);
+        };
+        char buf[16]{};
+        std::snprintf(buf, sizeof(buf), "#%02X%02X%02X", u8(c.r), u8(c.g), u8(c.b));
+        return buf;
+    };
+
+    std::ostringstream oss;
+    oss << "# Auto-generated PS menu theme for Return to Launcher v1.3+\n";
+    oss << "name=" << display_name << "\n";
+    oss << "version=" << theme_version << "\n";
+    oss << "layout=glass_card\n";
+    oss << "bg_color=" << hex_rgb(bg_color) << "\n";
+    oss << "accent_color=" << hex_rgb(accent_color) << "\n";
+    oss << "text_color=" << hex_rgb(text_color) << "\n";
+    return oss.str();
 }
 
 }  // namespace cocoon
