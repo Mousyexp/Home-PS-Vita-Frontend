@@ -234,9 +234,10 @@ bool LauncherApp::tick_and_render(float dt_sec) {
 
     renderer_.begin_frame(pal.bg_top);
 
-    // Step 1: Update cached low-res 240x136 blur ONLY when dirty AND Glass mode is enabled
-    if (settings_.surface_material == SurfaceMaterial::Glass &&
-        renderer_.supports_gpu_blur() && blur_dirty_) {
+    // Step 1: Update cached low-res 240x136 blur ONLY when dirty AND Glass is needed
+    const bool need_blur = (settings_.surface_material == SurfaceMaterial::Glass) ||
+                           (overlay_ == AppOverlay::BlurPoc);
+    if (need_blur && renderer_.supports_gpu_blur() && blur_dirty_) {
         if (renderer_.begin_blur_capture()) {
             render_backdrop(pal, /*for_blur_capture=*/true);
             renderer_.end_blur_capture_and_blur(1.35f);
