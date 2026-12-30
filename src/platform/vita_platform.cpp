@@ -462,6 +462,9 @@ LaunchResult VitaPlatform::launch_game(const GameItem& item, bool mock_mode) {
             bool has_booter = (sceIoGetstat("ux0:app/RETROLNCR/eboot.bin", &st) >= 0);
             AdrenalineBootConfig bcfg;
             bcfg.rom_path = item.rom_path;
+            bcfg.driver = static_cast<AdrenalineDriver>(std::min<uint8_t>(item.adrenaline_driver, 2));
+            bcfg.cpu_speed = item.adrenaline_cpu;
+            bcfg.high_memory = item.adrenaline_high_mem;
             if (has_booter && write_adrenaline_boot_bin("ux0:app/RETROLNCR/data", bcfg)) {
                 target_tid = "RETROLNCR";
                 uri = build_vita_app_uri("RETROLNCR");

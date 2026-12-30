@@ -11,6 +11,7 @@
 #include "data/presets.hpp"
 #include "data/rom_scanner.hpp"
 #include "data/trophy_reader.hpp"
+#include "data/user_meta.hpp"
 #include "platform/platform.hpp"
 #include "render/renderer.hpp"
 #include "theme/theme_loader.hpp"
@@ -159,6 +160,7 @@ private:
     PlayerOverrideMap player_overrides_;
     std::vector<FolderItem> custom_folders_;
     RomScanConfig rom_scan_cfg_{};
+    UserLibraryMeta user_meta_{};
     LibrarySortMode sort_mode_ = LibrarySortMode::Manual;
     std::string installed_runners_;
     std::vector<RunnerStatus> runner_statuses_;
@@ -232,7 +234,12 @@ private:
     int frame_count_ = 0;
     bool screenshot_taken_ = false;
 
-    std::unordered_map<std::string, TextureId> tex_cache_;
+    struct ArtCacheEntry {
+        TextureId tex = kInvalidTexture;
+        int last_used_frame = 0;
+    };
+    std::unordered_map<std::string, TextureId> icon_cache_;
+    std::unordered_map<std::string, ArtCacheEntry> art_cache_;
 };
 
 }  // namespace cocoon

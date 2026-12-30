@@ -144,6 +144,9 @@ struct GameItem {
     bool completed = false;
     bool is_folder = false;
     std::string folder_id;       // If is_folder==true, references FolderItem::id
+    uint8_t adrenaline_driver = 0;    // 0=NP9660, 1=Inferno, 2=March33
+    uint8_t adrenaline_cpu = 0;       // 0=Default, 6=333/166 MHz
+    uint8_t adrenaline_high_mem = 0;  // 0=Default, 1=Enable, 2=Disable
 };
 
 struct FolderItem {

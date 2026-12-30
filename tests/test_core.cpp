@@ -15,6 +15,7 @@
 #include "data/rom_scanner.hpp"
 #include "data/sfo_parser.hpp"
 #include "data/state_store.hpp"
+#include "data/user_meta.hpp"
 #include "platform/return_plugins.hpp"
 #include "theme/theme_loader.hpp"
 
@@ -511,7 +512,67 @@ int main() {
     auto n3ds_choices = available_players_for_platform(PlatformKind::N3ds);
     CHECK(!n3ds_choices.empty() && n3ds_choices[0].backend == LaunchBackend::Azahar);
 
+    // 18. Atomic user_meta.ini persistence (favorites, playtime, recents, and Edit Grid home_order)
+    UserLibraryMeta um;
+    um.favorited_ids.insert("game_b");
+    um.unfavorited_ids.insert("game_a");
+    um.playtime_seconds["game_b"] = 7200;
+    um.last_played_epoch["game_b"] = 1767123456;
+    um.home_order = {"game_c", "game_b", "game_a"};
+    CHECK(save_user_meta(tmp_dir, um));
+    auto um_loaded = load_user_meta(tmp_dir);
+    CHECK(um_loaded.favorited_ids.count("game_b") == 1);
+    CHECK(um_loaded.unfavorited_ids.count("game_a") == 1);
+    CHECK(um_loaded.playtime_seconds["game_b"] == 7200);
+    CHECK(um_loaded.last_played_epoch["game_b"] == 1767123456);
+    CHECK(um_loaded.home_order.size() == 3 && um_loaded.home_order[0] == "game_c");
+
+    LibraryData ulib;
+    GameItem ga; ga.id = "game_a"; ga.favorite = true; ga.playtime_seconds = 100;
+    GameItem gb; gb.id = "game_b"; gb.favorite = false; gb.playtime_seconds = 50;
+    GameItem gc; gc.id = "game_c"; gc.favorite = false; gc.playtime_seconds = 0;
+    GameItem gd; gd.id = "game_d"; gd.favorite = false; gd.playtime_seconds = 0;
+    ulib.games = {ga, gb, gc, gd};
+    ulib.home_items = {ga, gb, gc, gd};
+    apply_user_meta_to_library(ulib, um_loaded);
+    CHECK(ulib.find_game("game_a")->favorite == false);
+    CHECK(ulib.find_game("game_b")->favorite == true);
+    CHECK(ulib.find_game("game_b")->playtime_seconds == 7200);
+    CHECK(ulib.home_items[0].id == "game_c");
+    CHECK(ulib.home_items[1].id == "game_b");
+    CHECK(ulib.home_items[2].id == "game_a");
+    CHECK(ulib.home_items[3].id == "game_d");  // newly discovered item preserved at end
+
+    // 19. Per-game Adrenaline Bubble Booter driver/CPU/high-memory overrides in players.ini
+    PlayerOverrideMap amap;
+    PlayerOverride aov;
+    aov.backend = LaunchBackend::AdrenalineAutorun;
+    aov.adrenaline_driver = 1;    // Inferno
+    aov.adrenaline_cpu = 6;       // 333/166 MHz
+    aov.adrenaline_high_mem = 1;  // Enable
+    amap["psp_iso_01"] = aov;
+    CHECK(save_player_overrides(tmp_dir, amap));
+    auto amap_loaded = load_player_overrides(tmp_dir);
+    CHECK(amap_loaded.count("psp_iso_01") == 1);
+    CHECK(amap_loaded["psp_iso_01"].adrenaline_driver == 1);
+    CHECK(amap_loaded["psp_iso_01"].adrenaline_cpu == 6);
+    CHECK(amap_loaded["psp_iso_01"].adrenaline_high_mem == 1);
+    CHECK(std::string(adrenaline_driver_name(1)) == "Inferno");
+    CHECK(std::string(adrenaline_cpu_name(6)) == "333/166 MHz");
+    CHECK(std::string(adrenaline_high_mem_name(1)) == "Enable");
+
+    LibraryData plib;
+    GameItem psp_g;
+    psp_g.id = "psp_iso_01";
+    psp_g.platform = PlatformKind::Psp;
+    plib.games = {psp_g};
+    plib.home_items = {psp_g};
+    apply_player_overrides(plib, amap_loaded);
+    CHECK(plib.games[0].adrenaline_driver == 1);
+    CHECK(plib.games[0].adrenaline_cpu == 6);
+    CHECK(plib.games[0].adrenaline_high_mem == 1);
+
     std::filesystem::remove_all(tmp_dir);
-    std::printf("ALL 17 COCOON CORE UNIT TEST SUITES PASSED!\n");
+    std::printf("ALL 19 COCOON CORE UNIT TEST SUITES PASSED!\n");
     return 0;
 }
