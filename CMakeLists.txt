@@ -81,6 +81,7 @@ if(VITA)
     SceAppUtil_stub
     ScePower_stub
     SceRtc_stub
+    SceNet_stub
     SceNetCtl_stub
     SceAudio_stub
     SceIofilemgr_stub

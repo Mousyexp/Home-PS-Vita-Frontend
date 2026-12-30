@@ -8,6 +8,7 @@
 #include <fstream>
 
 #include "core/config.hpp"
+#include "data/adrenaline_boot.hpp"
 #include "data/state_store.hpp"
 #include "platform/return_plugins.hpp"
 
@@ -144,7 +145,7 @@ bool LauncherApp::init(const StartupOptions& opts) {
     }
     if (opts.start_in_blur_poc) {
         overlay_ = AppOverlay::BlurPoc;
-    } else if (opts.force_overlay >= 0 && opts.force_overlay <= 14) {
+    } else if (opts.force_overlay >= 0 && opts.force_overlay <= 15) {
         overlay_ = static_cast<AppOverlay>(opts.force_overlay);
         if (overlay_ == AppOverlay::GameInfo) {
             if (opts.force_info_tab >= 0) {
@@ -160,6 +161,7 @@ bool LauncherApp::init(const StartupOptions& opts) {
     platform_.set_sound_enabled(settings_.sound_enabled);
     return_plugin_status_ = platform_.detect_return_plugin();
     installed_runners_ = platform_.installed_runners_summary();
+    runner_statuses_ = platform_.query_installed_runners();
 
     custom_themes_ = scan_custom_themes(platform_.data_root());
     presets_ = load_home_presets(platform_.data_root());
@@ -416,6 +418,7 @@ bool LauncherApp::tick_and_render(float dt_sec) {
             case AppOverlay::Search:          render_search_overlay(pal); break;
             case AppOverlay::PlayerPicker:    render_player_picker(pal); break;
             case AppOverlay::ScanSettings:    render_scan_settings(pal); break;
+            case AppOverlay::Diagnostics:     render_diagnostics(pal); break;
             default: break;
         }
     }
@@ -455,6 +458,7 @@ void LauncherApp::handle_input(const InputState& in, float dt_sec) {
         case AppOverlay::Search:        handle_search_input(in); break;
         case AppOverlay::PlayerPicker:  handle_player_picker_input(in); break;
         case AppOverlay::ScanSettings:  handle_scan_settings_input(in); break;
+        case AppOverlay::Diagnostics:   handle_diagnostics_input(in); break;
         default: break;
     }
 }
@@ -642,8 +646,30 @@ void LauncherApp::handle_home_input(const InputState& in) {
         }
     }
 
-    // Direct touch support: Status Pill -> Quick Settings, Dock slots, or Grid Tiles!
+    // Direct touch support + horizontal swipe gesture (pages in grid / next-prev in 1-row!)
     if (in.touch_pressed) {
+        touch_start_pos_ = in.touch_pos;
+        touch_tracking_ = true;
+    }
+    if (in.touch_released && touch_tracking_) {
+        touch_tracking_ = false;
+        float dx = in.touch_pos.x - touch_start_pos_.x;
+        float dy = in.touch_pos.y - touch_start_pos_.y;
+        if (std::abs(dx) >= 64.0f && std::abs(dx) > std::abs(dy) * 1.4f) {
+            int step = (rows == 1) ? 1 : (rows * cols);
+            int dir = (dx < 0.0f) ? 1 : -1;
+            int target = std::clamp(session_.selected_index + dir * step, 0, n - 1);
+            if (target != session_.selected_index) {
+                session_.selected_index = target;
+                session_.docket_expanded = false;
+                focus_on_dock_ = false;
+                platform_.play_sfx("navigate");
+            }
+            sync_state_from_selection();
+            return;
+        }
+
+        // Treat short release as a tap
         if (last_right_pill_rect_.contains(in.touch_pos.x, in.touch_pos.y)) {
             platform_.play_sfx("select");
             quick_cursor_ = 0;
@@ -703,6 +729,40 @@ void LauncherApp::handle_game_info_input(const InputState& in) {
         platform_.play_sfx("navigate");
     } else if (has_action(in.pressed, Action::Confirm)) {
         if (const auto* sel = selected_item()) launch_item(*sel);
+    } else if (in.touch_pressed) {
+        if (!game_info_tabs_open_) {
+            Rect back_pill{28, 370, 56, 34};
+            Rect play_btn{760, 368, 172, 38};
+            if (back_pill.contains(in.touch_pos.x, in.touch_pos.y)) {
+                overlay_ = AppOverlay::None;
+                platform_.play_sfx("back");
+                return;
+            }
+            if (play_btn.contains(in.touch_pos.x, in.touch_pos.y)) {
+                if (const auto* sel = selected_item()) launch_item(*sel);
+                return;
+            }
+            for (int t = 0; t < 4; ++t) {
+                Rect tb{744.0f + t * 48.0f, 417.0f, 38.0f, 36.0f};
+                if (tb.contains(in.touch_pos.x, in.touch_pos.y)) {
+                    game_info_tabs_open_ = true;
+                    game_info_tab_ = t;
+                    if (t == 2) refresh_selected_trophies();
+                    platform_.play_sfx("select");
+                    return;
+                }
+            }
+        } else {
+            for (int t = 0; t < 4; ++t) {
+                Rect tr{68.0f + t * 202.0f, 68.0f, 192.0f, 36.0f};
+                if (tr.contains(in.touch_pos.x, in.touch_pos.y)) {
+                    game_info_tab_ = t;
+                    if (t == 2) refresh_selected_trophies();
+                    platform_.play_sfx("navigate");
+                    return;
+                }
+            }
+        }
     }
 }
 
@@ -880,7 +940,7 @@ void LauncherApp::handle_item_menu_input(const InputState& in) {
 }
 
 void LauncherApp::handle_settings_input(const InputState& in) {
-    constexpr int kRows = 14;
+    constexpr int kRows = 15;
     if (has_action(in.pressed, Action::Cancel)) {
         persist_state();
         overlay_ = AppOverlay::None;
@@ -967,6 +1027,12 @@ void LauncherApp::handle_settings_input(const InputState& in) {
             break;
         case 13:
             overlay_ = AppOverlay::BlurPoc;
+            break;
+        case 14:
+            runner_statuses_ = platform_.query_installed_runners();
+            installed_runners_ = platform_.installed_runners_summary();
+            return_plugin_status_ = platform_.detect_return_plugin();
+            overlay_ = AppOverlay::Diagnostics;
             break;
     }
     persist_state();
@@ -1352,6 +1418,50 @@ void LauncherApp::handle_scan_settings_input(const InputState& in) {
         overlay_ = AppOverlay::None;
         toast_msg_ = "Rescanned library (" + std::to_string(library_.games.size()) + " titles)";
         toast_timer_ = 2.4f;
+    }
+}
+
+void LauncherApp::run_hardware_self_check() {
+    persist_state();
+    LauncherSettings s_verify{};
+    SavedSessionState st_verify{};
+    bool state_ok = load_settings_and_state(platform_.data_root(), s_verify, st_verify);
+
+    AdrenalineBootConfig ab{};
+    ab.rom_path = "ux0:pspemu/ISO/Checkpoint1Test.iso";
+    auto bin = build_adrenaline_boot_bin(ab);
+    bool boot_ok = (bin.size() == 320 && bin[0x2C] == 'B' && bin[0x2D] == 'B' &&
+                    bin[0x2E] == 'D' && bin[0x2F] == '1');
+
+    runner_statuses_ = platform_.query_installed_runners();
+    installed_runners_ = platform_.installed_runners_summary();
+    return_plugin_status_ = platform_.detect_return_plugin();
+
+    int found = 0;
+    for (const auto& r : runner_statuses_) {
+        if (r.installed) ++found;
+    }
+    diag_self_check_msg_ =
+        std::string("Self-Check: state.ini=") + (state_ok ? "OK" : "FAIL") +
+        " | Adrenaline boot.bin(320B/BBD1)=" + (boot_ok ? "OK" : "FAIL") +
+        " | Emulators=" + std::to_string(found) + "/" + std::to_string(runner_statuses_.size());
+    toast_msg_ = diag_self_check_msg_;
+    toast_timer_ = 3.0f;
+}
+
+void LauncherApp::handle_diagnostics_input(const InputState& in) {
+    if (has_action(in.pressed, Action::Cancel)) {
+        overlay_ = AppOverlay::Settings;
+        platform_.play_sfx("back");
+    } else if (has_action(in.pressed, Action::Confirm)) {
+        platform_.play_sfx("select");
+        run_hardware_self_check();
+    } else if (has_action(in.pressed, Action::Menu)) {
+        settings_.surface_material = (settings_.surface_material == SurfaceMaterial::Glass)
+            ? SurfaceMaterial::Solid : SurfaceMaterial::Glass;
+        blur_dirty_ = true;
+        persist_state();
+        platform_.play_sfx("toggle");
     }
 }
 
@@ -2443,16 +2553,17 @@ void LauncherApp::render_settings_overlay(const ThemePalette& pal) {
         {"UI Sound Effects (Placeholder WAV)", settings_.sound_enabled ? "ON" : "OFF"},
         {"ROM Scan Settings & Directories (RetroFlow)", rom_scan_cfg_.adrenaline_partition + " | Confirm ->"},
         {"Open Blur Shader Proof-of-Concept", "Press Confirm ->"},
+        {"Hardware & Launch Diagnostics (Checkpoint 1)", "Emulators & Plugins ->"},
     };
 
     for (size_t i = 0; i < rows.size(); ++i) {
         bool sel = (static_cast<int>(i) == settings_cursor_);
-        Rect r{panel.x + 22, panel.y + 46 + static_cast<float>(i) * 28.5f, panel.w - 44, 25};
-        if (sel) renderer_.draw_rect(r, pal.accent_start, 9.0f);
-        else if (i % 2 == 1) renderer_.draw_rect(r, pal.tile_bg.with_alpha(0.55f), 9.0f);
-        renderer_.draw_text(r.x + 14, r.y + 4.0f, rows[i].label, 12.5f,
+        Rect r{panel.x + 22, panel.y + 44 + static_cast<float>(i) * 26.8f, panel.w - 44, 24};
+        if (sel) renderer_.draw_rect(r, pal.accent_start, 8.5f);
+        else if (i % 2 == 1) renderer_.draw_rect(r, pal.tile_bg.with_alpha(0.55f), 8.5f);
+        renderer_.draw_text(r.x + 14, r.y + 3.5f, rows[i].label, 12.0f,
                             sel ? Color{1, 1, 1, 1} : pal.text_primary, TextAlign::Left, sel);
-        renderer_.draw_text(r.x + r.w - 14, r.y + 4.0f, rows[i].value, 12.5f,
+        renderer_.draw_text(r.x + r.w - 14, r.y + 3.5f, rows[i].value, 12.0f,
                             sel ? Color{1, 1, 1, 1} : val_accent, TextAlign::Right, true);
     }
 
@@ -2828,6 +2939,87 @@ void LauncherApp::render_scan_settings(const ThemePalette& pal) {
 
     renderer_.draw_text(panel.x + 26, panel.y + panel.h - 26,
                         "Confirm / Left-Right: Edit   |   Triangle: Reset Dir to Auto   |   Cancel: Back to Settings",
+                        12.0f, pal.text_secondary);
+}
+
+void LauncherApp::render_diagnostics(const ThemePalette& pal) {
+    renderer_.draw_rect({0, 0, 960, 544}, Color{0, 0, 0, pal.is_light ? 0.34f : 0.54f});
+    Rect panel{54, 30, 852, 484};
+    draw_soft_shadow(panel, 24.0f, pal);
+    renderer_.draw_glass_panel(panel, pal.card_bg, pal.glass_rim, 24.0f, settings_.surface_material);
+
+    Color val_accent = pal.is_light ? pal.accent_start : pal.accent_end;
+    renderer_.draw_text(panel.x + 26, panel.y + 16, "Hardware & Launch Diagnostics",
+                        20.0f, pal.text_primary, TextAlign::Left, true);
+    renderer_.draw_text(panel.x + panel.w - 26, panel.y + 20,
+                        std::string("TitleID: ") + config::kTitleId + "  |  v" + config::kVersion,
+                        12.0f, pal.text_secondary, TextAlign::Right);
+
+    // Top 3 system health cards (Renderer/Shaders | Auto-Return Plugin | State Persistence)
+    const float cw = (panel.w - 72.0f) / 3.0f;
+    auto draw_info_card = [&](int idx, const char* hdr, const std::string& v1, const std::string& v2, Color badge_c) {
+        Rect c{panel.x + 24.0f + idx * (cw + 12.0f), panel.y + 52.0f, cw, 74.0f};
+        renderer_.draw_rect(c, pal.tile_bg, 14.0f);
+        renderer_.draw_rect({c.x + 12.0f, c.y + 12.0f, 8.0f, 8.0f}, badge_c, 4.0f);
+        renderer_.draw_text(c.x + 26.0f, c.y + 9.0f, hdr, 12.0f, pal.text_secondary, TextAlign::Left, true);
+        renderer_.draw_text(c.x + 12.0f, c.y + 30.0f, v1, 13.0f, pal.text_primary, TextAlign::Left, true);
+        renderer_.draw_text(c.x + 12.0f, c.y + 50.0f, v2, 11.5f, val_accent, TextAlign::Left, true);
+    };
+
+    draw_info_card(0, "Renderer & Shaders",
+                   renderer_.backend_name(),
+                   renderer_.supports_gpu_blur() ? "GPU Blur: ACTIVE (.gxp/GLSL)" : "GPU Blur: Fallback (SOLID)",
+                   renderer_.supports_gpu_blur() ? pal.success : pal.warning);
+
+    Color rp_c = (return_plugin_status_ == ReturnPluginStatus::ConflictBothInstalled)
+        ? pal.danger : (return_plugin_status_ == ReturnPluginStatus::None ? pal.text_secondary : pal.success);
+    draw_info_card(1, "Auto-Return Plugin",
+                   return_plugin_status_label(return_plugin_status_),
+                   "VAL or RTL only (never both)",
+                   rp_c);
+
+    draw_info_card(2, "State & Library",
+                   std::to_string(library_.games.size()) + " titles (" +
+                       (library_.using_mock_data ? "Mock)" : "Live)"),
+                   "Data: " + platform_.data_root().substr(0, 26),
+                   pal.accent_start);
+
+    // 3x3 Vita Emulator Matrix (9 official TitleIDs)
+    renderer_.draw_text(panel.x + 26, panel.y + 138,
+                        "Installed Vita Emulators & Launch Backends (ux0:app/<TitleID>/eboot.bin)",
+                        13.5f, pal.text_primary, TextAlign::Left, true);
+
+    const auto& runners = runner_statuses_;
+    const float rw = (panel.w - 72.0f) / 3.0f;
+    for (size_t i = 0; i < runners.size() && i < 9; ++i) {
+        int r = static_cast<int>(i) / 3;
+        int c = static_cast<int>(i) % 3;
+        const auto& rn = runners[i];
+        Rect card{panel.x + 24.0f + c * (rw + 12.0f), panel.y + 164.0f + r * 68.0f, rw, 58.0f};
+        renderer_.draw_rect(card, pal.tile_bg, 12.0f);
+        renderer_.draw_text(card.x + 12.0f, card.y + 8.0f, rn.name, 13.5f, pal.text_primary, TextAlign::Left, true);
+        renderer_.draw_text(card.x + 12.0f, card.y + 27.0f, rn.title_id + "  |  " + rn.systems,
+                            10.8f, pal.text_secondary, TextAlign::Left);
+
+        Rect pill{card.x + card.w - 74.0f, card.y + 8.0f, 64.0f, 20.0f};
+        renderer_.draw_rect(pill, rn.installed ? pal.success.with_alpha(0.18f) : pal.badge_bg, 10.0f);
+        renderer_.draw_text(pill.x + 32.0f, pill.y + 3.5f, rn.installed ? "READY" : "ABSENT",
+                            10.5f, rn.installed ? pal.success : pal.text_secondary, TextAlign::Center, true);
+    }
+
+    // Self-check result banner
+    Rect banner{panel.x + 24.0f, panel.y + 378.0f, panel.w - 48.0f, 54.0f};
+    renderer_.draw_rect(banner, pal.accent_start.with_alpha(pal.is_light ? 0.12f : 0.18f), 14.0f);
+    renderer_.draw_text(banner.x + 16.0f, banner.y + 9.0f,
+                        "Checkpoint 1 Self-Check (Atomic state.ini + 320B Adrenaline boot.bin + Runner Rescan)",
+                        12.0f, pal.text_secondary, TextAlign::Left, true);
+    std::string sc = diag_self_check_msg_.empty()
+        ? "Press Confirm to run live hardware persistence & boot.bin check."
+        : diag_self_check_msg_;
+    renderer_.draw_text(banner.x + 16.0f, banner.y + 28.0f, sc, 13.0f, pal.text_primary, TextAlign::Left, true);
+
+    renderer_.draw_text(panel.x + 26, panel.y + panel.h - 26,
+                        "Confirm: Run Self-Check   |   Triangle: Toggle GLASS/SOLID   |   Cancel: Back to Settings",
                         12.0f, pal.text_secondary);
 }
 

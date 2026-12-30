@@ -34,15 +34,29 @@ public:
                            const std::string& initial,
                            std::string& out_text) override;
     std::string installed_runners_summary() override;
+    std::vector<RunnerStatus> query_installed_runners() override;
 
     ReturnPluginStatus detect_return_plugin() override;
     LaunchResult launch_game(const GameItem& item, bool mock_mode) override;
     bool consume_playtime_logs(std::vector<std::pair<std::string, int>>& out_entries) override;
 
 private:
+    static int audio_thread_entry(unsigned int args, void* argp);
+    void audio_thread_loop();
+
     bool enter_is_circle_ = false;
     bool sound_enabled_ = true;
+    bool net_initialized_ = false;
+    bool netctl_initialized_ = false;
+    std::vector<uint8_t> net_mem_;
+
     int audio_port_ = -1;
+    int audio_thread_ = -1;
+    int audio_sema_ = -1;
+    int audio_mutex_ = -1;
+    volatile bool audio_running_ = false;
+    std::vector<int16_t> pending_sfx_pcm_;
+
     uint32_t prev_held_ = 0;
     std::array<float, 12> repeat_timers_{};
     bool prev_touch_down_ = false;

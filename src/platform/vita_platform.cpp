@@ -4,12 +4,14 @@
 #include <psp2/apputil.h>
 #include <psp2/audioout.h>
 #include <psp2/avconfig.h>
+#include <psp2/common_dialog.h>
 #include <psp2/ctrl.h>
 #include <psp2/ime_dialog.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
 #include <psp2/power.h>
 #include <psp2/rtc.h>
@@ -19,7 +21,6 @@
 #include <vita2d.h>
 
 #include <algorithm>
-
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -35,6 +36,7 @@ namespace cocoon {
 namespace {
 
 constexpr const char* kValDir = "ux0:data/VitaAutoLauncher";
+constexpr int kAudioChunkFrames = 512;
 
 std::string read_file_str(const std::string& path) {
     std::ifstream ifs(path);
@@ -72,6 +74,42 @@ std::string VitaPlatform::data_root() const {
     return std::string("ux0:data/") + config::kDisplayName;
 }
 
+int VitaPlatform::audio_thread_entry(unsigned int /*args*/, void* argp) {
+    auto* self = *reinterpret_cast<VitaPlatform**>(argp);
+    if (self) self->audio_thread_loop();
+    return 0;
+}
+
+void VitaPlatform::audio_thread_loop() {
+    std::vector<int16_t> local_pcm;
+    std::vector<int16_t> chunk(kAudioChunkFrames * 2, 0);
+
+    while (audio_running_) {
+        if (sceKernelWaitSema(audio_sema_, 1, nullptr) < 0) break;
+        if (!audio_running_) break;
+
+        if (audio_mutex_ >= 0 && sceKernelLockMutex(audio_mutex_, 1, nullptr) >= 0) {
+            local_pcm.swap(pending_sfx_pcm_);
+            pending_sfx_pcm_.clear();
+            sceKernelUnlockMutex(audio_mutex_, 1);
+        }
+
+        if (local_pcm.empty() || audio_port_ < 0) continue;
+
+        const size_t total_samples = local_pcm.size();
+        const size_t chunk_samples = static_cast<size_t>(kAudioChunkFrames * 2);
+        for (size_t off = 0; off < total_samples && audio_running_; off += chunk_samples) {
+            size_t avail = std::min(chunk_samples, total_samples - off);
+            std::memcpy(chunk.data(), local_pcm.data() + off, avail * sizeof(int16_t));
+            if (avail < chunk_samples) {
+                std::memset(chunk.data() + avail, 0, (chunk_samples - avail) * sizeof(int16_t));
+            }
+            sceAudioOutOutput(audio_port_, chunk.data());
+        }
+        local_pcm.clear();
+    }
+}
+
 bool VitaPlatform::init() {
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
@@ -80,25 +118,85 @@ bool VitaPlatform::init() {
     SceAppUtilBootParam boot_param{};
     sceAppUtilInit(&init_param, &boot_param);
 
+    SceCommonDialogConfigParam cd_param{};
+    sceCommonDialogConfigParamInit(&cd_param);
+    sceCommonDialogSetConfigParam(&cd_param);
+
     int enter_btn = SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS;
     if (sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_ENTER_BUTTON, &enter_btn) == 0) {
         enter_is_circle_ = (enter_btn == SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE);
     }
 
+    // Initialize Net & NetCtl cleanly for live Wi-Fi icon status on real PS Vita hardware
+    if (sceSysmoduleIsLoaded(SCE_SYSMODULE_NET) != SCE_SYSMODULE_LOADED) {
+        sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
+    }
+    if (sceNetShowNetstat() == static_cast<int>(SCE_NET_ERROR_ENOTINIT)) {
+        net_mem_.assign(16 * 1024, 0);
+        SceNetInitParam net_param{};
+        net_param.memory = net_mem_.data();
+        net_param.size = static_cast<int>(net_mem_.size());
+        net_param.flags = 0;
+        if (sceNetInit(&net_param) >= 0) {
+            net_initialized_ = true;
+        }
+    }
+    if (sceNetCtlInit() >= 0) {
+        netctl_initialized_ = true;
+    }
+
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(data_root().c_str(), 0777);
 
-    // Lightweight non-blocking SFX audio port (44.1 kHz stereo)
-    audio_port_ = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM, 512, 44100, SCE_AUDIO_OUT_MODE_STEREO);
+    // Non-blocking background SFX worker thread (44.1 kHz stereo, zero render-loop stalls!)
+    audio_port_ = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM, kAudioChunkFrames, 44100, SCE_AUDIO_OUT_MODE_STEREO);
+    if (audio_port_ >= 0) {
+        audio_sema_ = sceKernelCreateSema("cocoon_sfx_sema", 0, 0, 8, nullptr);
+        audio_mutex_ = sceKernelCreateMutex("cocoon_sfx_mtx", 0, 0, nullptr);
+        audio_running_ = true;
+        audio_thread_ = sceKernelCreateThread("cocoon_sfx_thr", &VitaPlatform::audio_thread_entry,
+                                              0x10000100, 0x10000, 0, 0, nullptr);
+        if (audio_thread_ >= 0 && audio_sema_ >= 0 && audio_mutex_ >= 0) {
+            VitaPlatform* self = this;
+            sceKernelStartThread(audio_thread_, sizeof(self), &self);
+        } else {
+            audio_running_ = false;
+        }
+    }
 
     cached_return_plugin_ = detect_return_plugin();
     return true;
 }
 
 void VitaPlatform::shutdown() {
+    if (audio_running_) {
+        audio_running_ = false;
+        if (audio_sema_ >= 0) sceKernelSignalSema(audio_sema_, 1);
+        if (audio_thread_ >= 0) {
+            sceKernelWaitThreadEnd(audio_thread_, nullptr, nullptr);
+            sceKernelDeleteThread(audio_thread_);
+            audio_thread_ = -1;
+        }
+    }
+    if (audio_sema_ >= 0) {
+        sceKernelDeleteSema(audio_sema_);
+        audio_sema_ = -1;
+    }
+    if (audio_mutex_ >= 0) {
+        sceKernelDeleteMutex(audio_mutex_);
+        audio_mutex_ = -1;
+    }
     if (audio_port_ >= 0) {
         sceAudioOutReleasePort(audio_port_);
         audio_port_ = -1;
+    }
+    if (netctl_initialized_) {
+        sceNetCtlTerm();
+        netctl_initialized_ = false;
+    }
+    if (net_initialized_) {
+        sceNetTerm();
+        net_initialized_ = false;
     }
     sceAppUtilShutdown();
 }
@@ -263,24 +361,34 @@ bool VitaPlatform::prompt_text_input(const std::string& title,
     return true;
 }
 
-std::string VitaPlatform::installed_runners_summary() {
-    struct RunnerCheck { const char* tid; const char* name; };
-    static constexpr RunnerCheck kRunners[] = {
-        {"PSPEMUCFW", "Adrenaline"},
-        {"RETROLNCR", "AdrBooter"},
-        {"RETROVITA", "RetroArch"},
-        {"EMU4VPLUS", "Emu4Vita++"},
-        {"DEDALOX64", "DaedalusX64"},
-        {"FLYCASTDC", "Flycast"},
-        {"DSVITA000", "DSVita"},
-        {"AZAHARPSV", "Azahar 3DS"},
-        {"FAKE00008", "FAKE-08"},
+std::vector<RunnerStatus> VitaPlatform::query_installed_runners() {
+    struct RunnerDef { const char* tid; const char* name; const char* sys; };
+    static constexpr RunnerDef kRunners[] = {
+        {"PSPEMUCFW", "Adrenaline",        "PSP / PS1 (ePSP)"},
+        {"RETROLNCR", "Adrenaline Booter", "PSP / PS1 (boot.bin)"},
+        {"RETROVITA", "RetroArch",         "PS1/GBA/SNES/NES/MD"},
+        {"EMU4VPLUS", "Emu4Vita++",        "SNES/GBA/NES/MD/PS1"},
+        {"DEDALOX64", "DaedalusX64",       "Nintendo 64"},
+        {"FLYCASTDC", "Flycast",           "Sega Dreamcast"},
+        {"DSVITA000", "DSVita",            "Nintendo DS"},
+        {"AZAHARPSV", "Azahar 3DS",        "Nintendo 3DS"},
+        {"FAKE00008", "FAKE-08",           "PICO-8 Fantasy"},
     };
-    std::string list;
+    std::vector<RunnerStatus> out;
+    out.reserve(sizeof(kRunners) / sizeof(kRunners[0]));
     for (const auto& r : kRunners) {
         SceIoStat st{};
         std::string p = std::string("ux0:app/") + r.tid + "/eboot.bin";
-        if (sceIoGetstat(p.c_str(), &st) >= 0) {
+        bool ok = (sceIoGetstat(p.c_str(), &st) >= 0);
+        out.push_back(RunnerStatus{r.tid, r.name, r.sys, ok});
+    }
+    return out;
+}
+
+std::string VitaPlatform::installed_runners_summary() {
+    std::string list;
+    for (const auto& r : query_installed_runners()) {
+        if (r.installed) {
             if (!list.empty()) list += ", ";
             list += r.name;
         }
@@ -289,19 +397,23 @@ std::string VitaPlatform::installed_runners_summary() {
 }
 
 void VitaPlatform::play_sfx(const std::string& sfx_name) {
-    if (!sound_enabled_ || audio_port_ < 0) return;
+    if (!sound_enabled_ || audio_port_ < 0 || !audio_running_) return;
     auto it = sfx_pcm_.find(sfx_name);
     if (it == sfx_pcm_.end()) {
         std::vector<int16_t> pcm;
         if (!load_wav_pcm_44100_stereo(asset_root() + "/audio/sfx/" + sfx_name + ".wav", pcm)) {
             return;
         }
-        // Keep short burst (max 2048 stereo frames) so synchronous playback never stalls UI
-        if (pcm.size() > 2048 * 2) pcm.resize(2048 * 2);
+        // Cap individual UI clip at ~0.35s stereo so rapid navigation stays snappy
+        if (pcm.size() > 16384 * 2) pcm.resize(16384 * 2);
         it = sfx_pcm_.emplace(sfx_name, std::move(pcm)).first;
     }
-    if (it->second.size() >= 1024) {
-        sceAudioOutOutput(audio_port_, it->second.data());
+    if (!it->second.empty() && audio_mutex_ >= 0 && audio_sema_ >= 0) {
+        if (sceKernelLockMutex(audio_mutex_, 1, nullptr) >= 0) {
+            pending_sfx_pcm_ = it->second;
+            sceKernelUnlockMutex(audio_mutex_, 1);
+            sceKernelSignalSema(audio_sema_, 1);
+        }
     }
 }
 
@@ -345,14 +457,17 @@ LaunchResult VitaPlatform::launch_game(const GameItem& item, bool mock_mode) {
         case LaunchBackend::Fake08:       target_tid = "FAKE00008"; break;
         case LaunchBackend::Azahar:       target_tid = "AZAHARPSV"; break;
         case LaunchBackend::AdrenalineAutorun: {
-            // Prefer Adrenaline Bubble Booter (RETROLNCR/data/boot.bin) when installed for true bubble-less boot
+            // Only use RETROLNCR Bubble Booter if RETROLNCR is actually installed (avoid phantom dir creation!)
+            SceIoStat st{};
+            bool has_booter = (sceIoGetstat("ux0:app/RETROLNCR/eboot.bin", &st) >= 0);
             AdrenalineBootConfig bcfg;
             bcfg.rom_path = item.rom_path;
-            if (write_adrenaline_boot_bin("ux0:app/RETROLNCR/data", bcfg)) {
+            if (has_booter && write_adrenaline_boot_bin("ux0:app/RETROLNCR/data", bcfg)) {
                 target_tid = "RETROLNCR";
                 uri = build_vita_app_uri("RETROLNCR");
             } else {
                 target_tid = "PSPEMUCFW";
+                sceIoMkdir("ux0:pspemu/PSP/GAME/BOOT", 0777);
                 write_small_file("ux0:pspemu/PSP/GAME/BOOT/target_path.txt", item.rom_path);
                 uri = build_vita_app_uri("PSPEMUCFW");
             }

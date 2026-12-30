@@ -34,6 +34,7 @@ enum class AppOverlay {
     Search,
     PlayerPicker,
     ScanSettings,
+    Diagnostics,
 };
 
 struct StartupOptions {
@@ -95,6 +96,7 @@ private:
     void handle_search_input(const InputState& in);
     void handle_player_picker_input(const InputState& in);
     void handle_scan_settings_input(const InputState& in);
+    void handle_diagnostics_input(const InputState& in);
 
     void activate_selected_item(bool bypass_info);
     void launch_item(const GameItem& item);
@@ -104,6 +106,7 @@ private:
     void export_rtl_theme_if_active();
     void create_custom_folder();
     void add_selected_to_custom_folder();
+    void run_hardware_self_check();
 
     void draw_soft_shadow(Rect r, float radius, const ThemePalette& pal);
     void draw_cocoon_cursor(Rect r, float radius, Color col, CursorStyle style);
@@ -136,6 +139,7 @@ private:
     void render_search_overlay(const ThemePalette& pal);
     void render_player_picker(const ThemePalette& pal);
     void render_scan_settings(const ThemePalette& pal);
+    void render_diagnostics(const ThemePalette& pal);
     void render_toast(const ThemePalette& pal);
 
     IPlatform& platform_;
@@ -157,6 +161,8 @@ private:
     RomScanConfig rom_scan_cfg_{};
     LibrarySortMode sort_mode_ = LibrarySortMode::Manual;
     std::string installed_runners_;
+    std::vector<RunnerStatus> runner_statuses_;
+    std::string diag_self_check_msg_;
 
     // Cached trophies for Game Info -> Achievements tab
     std::string cached_trophy_game_id_;
@@ -191,9 +197,11 @@ private:
     int search_platform_filter_ = -1;  // -1 = All
     int search_cursor_ = 0;
 
-    // Touch hit-boxes populated during Home render
+    // Touch hit-boxes and swipe gesture state
     std::vector<TileHitBox> last_tile_rects_;
     Rect last_right_pill_rect_{};
+    Vec2 touch_start_pos_{};
+    bool touch_tracking_ = false;
 
     // Animated UI state
     float anim_time_ = 0.0f;

@@ -63,6 +63,13 @@ struct LaunchResult {
     std::string message;
 };
 
+struct RunnerStatus {
+    std::string title_id;
+    std::string name;
+    std::string systems;
+    bool installed = false;
+};
+
 class IPlatform {
 public:
     virtual ~IPlatform() = default;
@@ -89,7 +96,22 @@ public:
                                    std::string& /*out_text*/) {
         return false;
     }
-    virtual std::string installed_runners_summary() { return "Mock (Vita, Adrenaline, RetroArch, Emu4Vita++)"; }
+    virtual std::string installed_runners_summary() {
+        return "Mock (Adrenaline, AdrBooter, RetroArch, Emu4Vita++, DaedalusX64, Flycast, DSVita, Azahar 3DS, FAKE-08)";
+    }
+    virtual std::vector<RunnerStatus> query_installed_runners() {
+        return {
+            {"PSPEMUCFW", "Adrenaline",        "PSP / PS1 (ePSP)", true},
+            {"RETROLNCR", "Adrenaline Booter", "PSP / PS1 (boot.bin)", true},
+            {"RETROVITA", "RetroArch",         "PS1/GBA/SNES/NES/MD", true},
+            {"EMU4VPLUS", "Emu4Vita++",        "SNES/GBA/NES/MD/PS1", true},
+            {"DEDALOX64", "DaedalusX64",       "Nintendo 64", true},
+            {"FLYCASTDC", "Flycast",           "Sega Dreamcast", true},
+            {"DSVITA000", "DSVita",            "Nintendo DS", true},
+            {"AZAHARPSV", "Azahar 3DS",        "Nintendo 3DS", true},
+            {"FAKE00008", "FAKE-08",           "PICO-8 Fantasy", true},
+        };
+    }
 
     virtual ReturnPluginStatus detect_return_plugin() = 0;
     virtual LaunchResult launch_game(const GameItem& item, bool mock_mode) = 0;
