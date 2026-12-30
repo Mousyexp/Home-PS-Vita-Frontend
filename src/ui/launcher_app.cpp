@@ -97,6 +97,26 @@ void LauncherApp::refresh_selected_trophies() {
                                               settings_.mock_mode || library_.using_mock_data);
 }
 
+void LauncherApp::merge_custom_folders_into_library() {
+    for (const auto& cf : custom_folders_) {
+        if (library_.find_folder(cf.id)) continue;
+        library_.folders.push_back(cf);
+
+        GameItem tile;
+        tile.id = cf.id;
+        tile.title = cf.name;
+        tile.subtitle = std::to_string(cf.item_ids.size()) + (cf.item_ids.size() == 1 ? " custom title" : " custom titles");
+        tile.description = "Custom manual folder saved in folders.ini.";
+        tile.platform = PlatformKind::Other;
+        tile.accent_color = cf.badge_color;
+        tile.cover_path = platform_.asset_root() + "/placeholders/cover_gba_violet.png";
+        tile.hero_path = platform_.asset_root() + "/placeholders/hero_gba_violet.png";
+        tile.is_folder = true;
+        tile.folder_id = cf.id;
+        library_.home_items.push_back(std::move(tile));
+    }
+}
+
 bool LauncherApp::init(const StartupOptions& opts) {
     startup_opts_ = opts;
     settings_.mock_mode = config::kDefaultMockMode || opts.force_mock_mode || !platform_.is_vita_hardware_build();
@@ -115,7 +135,7 @@ bool LauncherApp::init(const StartupOptions& opts) {
     }
     if (opts.start_in_blur_poc) {
         overlay_ = AppOverlay::BlurPoc;
-    } else if (opts.force_overlay >= 0 && opts.force_overlay <= 11) {
+    } else if (opts.force_overlay >= 0 && opts.force_overlay <= 13) {
         overlay_ = static_cast<AppOverlay>(opts.force_overlay);
         if (overlay_ == AppOverlay::GameInfo) {
             game_info_tabs_open_ = true;
@@ -125,10 +145,15 @@ bool LauncherApp::init(const StartupOptions& opts) {
 
     platform_.set_sound_enabled(settings_.sound_enabled);
     return_plugin_status_ = platform_.detect_return_plugin();
+    installed_runners_ = platform_.installed_runners_summary();
 
     custom_themes_ = scan_custom_themes(platform_.data_root());
     presets_ = load_home_presets(platform_.data_root());
+    player_overrides_ = load_player_overrides(platform_.data_root());
+    custom_folders_ = load_custom_folders(platform_.data_root());
     library_ = scan_library(platform_.asset_root(), platform_.data_root(), settings_.mock_mode);
+    apply_player_overrides(library_, player_overrides_);
+    merge_custom_folders_into_library();
 
     // Populate Picnic Pod screenshots (real ux0:picture/SCREENSHOT on Vita, else mock captures)
     picnic_shots_.clear();
@@ -180,6 +205,25 @@ bool LauncherApp::init(const StartupOptions& opts) {
             }
         }
         refresh_selected_trophies();
+    } else if (overlay_ == AppOverlay::PlayerPicker) {
+        // Pick a multi-backend title (PS1/GBA/SNES/PSP) if available for previewing the Player Picker
+        int chosen = -1;
+        for (size_t i = 0; i < active_items_.size(); ++i) {
+            if (!active_items_[i].is_folder &&
+                available_players_for_platform(active_items_[i].platform).size() > 1) {
+                chosen = static_cast<int>(i);
+                break;
+            }
+        }
+        if (chosen < 0) {
+            for (size_t i = 0; i < active_items_.size(); ++i) {
+                if (!active_items_[i].is_folder) {
+                    chosen = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+        if (chosen >= 0) session_.selected_index = chosen;
     }
     blur_dirty_ = true;
     return true;
@@ -236,6 +280,7 @@ void LauncherApp::rebuild_active_list() {
             active_items_ = library_.home_items;
         }
     }
+    sort_game_items(active_items_, sort_mode_);
     if (!active_items_.empty()) {
         session_.selected_index = std::clamp(session_.selected_index, 0,
                                              static_cast<int>(active_items_.size()) - 1);
@@ -351,6 +396,8 @@ bool LauncherApp::tick_and_render(float dt_sec) {
             case AppOverlay::LogPod:          render_log_pod(pal); break;
             case AppOverlay::PicnicPod:       render_picnic_pod(pal); break;
             case AppOverlay::QuickSettings:   render_quick_settings(pal); break;
+            case AppOverlay::Search:          render_search_overlay(pal); break;
+            case AppOverlay::PlayerPicker:    render_player_picker(pal); break;
             default: break;
         }
     }
@@ -387,6 +434,8 @@ void LauncherApp::handle_input(const InputState& in, float dt_sec) {
         case AppOverlay::LogPod:        handle_log_pod_input(in); break;
         case AppOverlay::PicnicPod:     handle_picnic_pod_input(in); break;
         case AppOverlay::QuickSettings: handle_quick_settings_input(in); break;
+        case AppOverlay::Search:        handle_search_input(in); break;
+        case AppOverlay::PlayerPicker:  handle_player_picker_input(in); break;
         default: break;
     }
 }
@@ -632,8 +681,64 @@ void LauncherApp::handle_game_info_input(const InputState& in) {
     }
 }
 
+void LauncherApp::create_custom_folder() {
+    std::string name;
+    if (!platform_.prompt_text_input("New Custom Folder", "", name) || name.empty()) {
+        name = "Custom Folder #" + std::to_string(custom_folders_.size() + 1);
+    }
+    FolderItem cf;
+    cf.id = "custom_" + std::to_string(custom_folders_.size() + 1) + "_" +
+            std::to_string(static_cast<long long>(std::time(nullptr)) % 10000);
+    cf.name = name;
+    cf.smart = false;
+    cf.icon_name = "folder";
+    cf.badge_color = kAccentPresets[custom_folders_.size() % kAccentPresets.size()].start;
+
+    custom_folders_.push_back(cf);
+    save_custom_folders(platform_.data_root(), custom_folders_);
+    merge_custom_folders_into_library();
+    rebuild_active_list();
+    toast_msg_ = "Created Custom Folder: " + cf.name;
+    toast_timer_ = 2.5f;
+}
+
+void LauncherApp::add_selected_to_custom_folder() {
+    const auto* sel = selected_item();
+    if (!sel || sel->is_folder) {
+        toast_msg_ = "Select a game tile to add to a Custom Folder";
+        toast_timer_ = 2.0f;
+        return;
+    }
+    if (custom_folders_.empty()) {
+        create_custom_folder();
+    }
+    FolderItem& target = custom_folders_.back();
+    if (std::find(target.item_ids.begin(), target.item_ids.end(), sel->id) == target.item_ids.end()) {
+        target.item_ids.push_back(sel->id);
+        save_custom_folders(platform_.data_root(), custom_folders_);
+        for (auto& lf : library_.folders) {
+            if (lf.id == target.id) {
+                lf.item_ids = target.item_ids;
+                break;
+            }
+        }
+        for (auto& hi : library_.home_items) {
+            if (hi.is_folder && hi.folder_id == target.id) {
+                hi.subtitle = std::to_string(target.item_ids.size()) +
+                              (target.item_ids.size() == 1 ? " custom title" : " custom titles");
+                break;
+            }
+        }
+        rebuild_active_list();
+        toast_msg_ = "Added " + sel->title + " to " + target.name;
+    } else {
+        toast_msg_ = sel->title + " is already in " + target.name;
+    }
+    toast_timer_ = 2.4f;
+}
+
 void LauncherApp::handle_start_menu_input(const InputState& in) {
-    constexpr int kItems = 8;
+    constexpr int kItems = 10;
     if (has_action(in.pressed, Action::Cancel) || has_action(in.pressed, Action::Start)) {
         overlay_ = AppOverlay::None;
         platform_.play_sfx("back");
@@ -648,38 +753,46 @@ void LauncherApp::handle_start_menu_input(const InputState& in) {
         overlay_ = AppOverlay::None;
         switch (menu_cursor_) {
             case 0:
+                search_cursor_ = 0;
+                overlay_ = AppOverlay::Search;
+                break;
+            case 1:
+                sort_mode_ = static_cast<LibrarySortMode>((static_cast<int>(sort_mode_) + 1) % 4);
+                rebuild_active_list();
+                toast_msg_ = std::string("Sort Order: ") + sort_mode_name(sort_mode_);
+                toast_timer_ = 2.0f;
+                break;
+            case 2:
+                create_custom_folder();
+                break;
+            case 3:
                 edit_grid_mode_ = !edit_grid_mode_;
                 edit_picked_index_ = -1;
                 toast_msg_ = edit_grid_mode_ ? "Edit Grid Mode: Confirm to pick up a tile" : "Exited Edit Grid";
                 toast_timer_ = 2.5f;
                 break;
-            case 1:
+            case 4:
                 preset_cursor_ = 0;
                 overlay_ = AppOverlay::Presets;
                 break;
-            case 2:
+            case 5:
                 overlay_ = AppOverlay::LogPod;
                 break;
-            case 3:
+            case 6:
                 picnic_cursor_ = 0;
                 overlay_ = AppOverlay::PicnicPod;
                 break;
-            case 4:
-                settings_.one_row_style = static_cast<OneRowStyle>((static_cast<int>(settings_.one_row_style) + 1) % 4);
-                settings_.grid_rows = 1;
-                toast_msg_ = std::string("One-Row Mode: ") + one_row_style_name(settings_.one_row_style);
-                toast_timer_ = 2.0f;
-                persist_state();
-                break;
-            case 5:
+            case 7:
                 overlay_ = AppOverlay::BlurPoc;
                 break;
-            case 6:
+            case 8:
                 settings_cursor_ = 0;
                 overlay_ = AppOverlay::Settings;
                 break;
-            case 7:
+            case 9:
                 library_ = scan_library(platform_.asset_root(), platform_.data_root(), settings_.mock_mode);
+                apply_player_overrides(library_, player_overrides_);
+                merge_custom_folders_into_library();
                 rebuild_active_list();
                 toast_msg_ = "Library rescanned (" + std::to_string(library_.games.size()) + " titles)";
                 toast_timer_ = 2.0f;
@@ -689,7 +802,7 @@ void LauncherApp::handle_start_menu_input(const InputState& in) {
 }
 
 void LauncherApp::handle_item_menu_input(const InputState& in) {
-    constexpr int kItems = 4;
+    constexpr int kItems = 6;
     if (has_action(in.pressed, Action::Cancel) || has_action(in.pressed, Action::Menu)) {
         overlay_ = AppOverlay::None;
         platform_.play_sfx("back");
@@ -712,13 +825,26 @@ void LauncherApp::handle_item_menu_input(const InputState& in) {
             refresh_selected_trophies();
             overlay_ = AppOverlay::GameInfo;
         } else if (menu_cursor_ == 2 && !sel->is_folder) {
+            player_cursor_ = 0;
+            auto choices = available_players_for_platform(sel->platform);
+            for (size_t i = 0; i < choices.size(); ++i) {
+                if (choices[i].backend == sel->backend &&
+                    (choices[i].core_name.empty() || choices[i].core_name == sel->core_name)) {
+                    player_cursor_ = static_cast<int>(i);
+                    break;
+                }
+            }
+            overlay_ = AppOverlay::PlayerPicker;
+        } else if (menu_cursor_ == 3 && !sel->is_folder) {
             if (auto* g = library_.find_game_mut(sel->id)) {
                 g->favorite = !g->favorite;
                 toast_msg_ = g->favorite ? ("Favorited " + g->title) : ("Unfavorited " + g->title);
                 toast_timer_ = 2.0f;
             }
             rebuild_active_list();
-        } else if (menu_cursor_ == 3) {
+        } else if (menu_cursor_ == 4 && !sel->is_folder) {
+            add_selected_to_custom_folder();
+        } else if (menu_cursor_ == 5) {
             edit_grid_mode_ = true;
             edit_picked_index_ = session_.selected_index;
             edit_undo_snapshot_ = active_items_;
@@ -799,6 +925,8 @@ void LauncherApp::handle_settings_input(const InputState& in) {
         case 9:
             settings_.mock_mode = !settings_.mock_mode;
             library_ = scan_library(platform_.asset_root(), platform_.data_root(), settings_.mock_mode);
+            apply_player_overrides(library_, player_overrides_);
+            merge_custom_folders_into_library();
             rebuild_active_list();
             break;
         case 10:
@@ -904,46 +1032,208 @@ void LauncherApp::handle_picnic_pod_input(const InputState& in) {
 }
 
 void LauncherApp::handle_quick_settings_input(const InputState& in) {
-    constexpr int kRows = 6;
+    constexpr int kRows = 9;
     if (has_action(in.pressed, Action::Cancel) || has_action(in.pressed, Action::Select)) {
+        sleep_armed_ = false;
+        reboot_armed_ = false;
         overlay_ = AppOverlay::None;
         platform_.play_sfx("back");
     } else if (has_action(in.pressed, Action::Up)) {
         quick_cursor_ = (quick_cursor_ + kRows - 1) % kRows;
+        sleep_armed_ = false;
+        reboot_armed_ = false;
         platform_.play_sfx("navigate");
     } else if (has_action(in.pressed, Action::Down)) {
         quick_cursor_ = (quick_cursor_ + 1) % kRows;
+        sleep_armed_ = false;
+        reboot_armed_ = false;
         platform_.play_sfx("navigate");
     } else if (has_action(in.pressed, Action::Confirm) || has_action(in.pressed, Action::Left) ||
                has_action(in.pressed, Action::Right)) {
+        int delta = has_action(in.pressed, Action::Left) ? -1 : 1;
         platform_.play_sfx("toggle");
         switch (quick_cursor_) {
-            case 0:
+            case 0: {
+                int vol = platform_.get_system_volume();
+                platform_.set_system_volume(std::clamp(vol + delta * 2, 0, 30));
+                break;
+            }
+            case 1:
                 settings_.surface_material = (settings_.surface_material == SurfaceMaterial::Glass)
                     ? SurfaceMaterial::Solid : SurfaceMaterial::Glass;
                 blur_dirty_ = true;
                 break;
-            case 1:
-                settings_.theme_mode = static_cast<ThemeMode>((static_cast<int>(settings_.theme_mode) + 1) % 3);
+            case 2:
+                settings_.theme_mode = static_cast<ThemeMode>((static_cast<int>(settings_.theme_mode) + 3 + delta) % 3);
                 blur_dirty_ = true;
                 break;
-            case 2:
+            case 3:
                 settings_.dock_on_top = !settings_.dock_on_top;
                 break;
-            case 3:
+            case 4:
                 settings_.sound_enabled = !settings_.sound_enabled;
                 platform_.set_sound_enabled(settings_.sound_enabled);
                 break;
-            case 4:
+            case 5:
                 settings_.mock_mode = !settings_.mock_mode;
                 library_ = scan_library(platform_.asset_root(), platform_.data_root(), settings_.mock_mode);
+                apply_player_overrides(library_, player_overrides_);
+                merge_custom_folders_into_library();
                 rebuild_active_list();
                 break;
-            case 5:
+            case 6:
                 export_rtl_theme_if_active();
+                break;
+            case 7:
+                if (has_action(in.pressed, Action::Confirm)) {
+                    if (!sleep_armed_) {
+                        sleep_armed_ = true;
+                        reboot_armed_ = false;
+                        toast_msg_ = "Press Confirm again to enter Standby (Sleep)";
+                        toast_timer_ = 2.5f;
+                    } else {
+                        sleep_armed_ = false;
+                        persist_state();
+                        if (!platform_.request_sleep()) {
+                            toast_msg_ = "Sleep requested (simulated on Desktop)";
+                            toast_timer_ = 2.2f;
+                        }
+                    }
+                }
+                break;
+            case 8:
+                if (has_action(in.pressed, Action::Confirm)) {
+                    if (!reboot_armed_) {
+                        reboot_armed_ = true;
+                        sleep_armed_ = false;
+                        toast_msg_ = "Press Confirm again to Reboot PS Vita";
+                        toast_timer_ = 2.5f;
+                    } else {
+                        reboot_armed_ = false;
+                        persist_state();
+                        if (!platform_.request_reboot()) {
+                            toast_msg_ = "Reboot requested (simulated on Desktop)";
+                            toast_timer_ = 2.2f;
+                        }
+                    }
+                }
                 break;
         }
         persist_state();
+    }
+}
+
+void LauncherApp::handle_search_input(const InputState& in) {
+    static constexpr int kFilters[8] = {
+        -1,
+        static_cast<int>(PlatformKind::PsVita),
+        static_cast<int>(PlatformKind::Homebrew),
+        static_cast<int>(PlatformKind::Psp),
+        static_cast<int>(PlatformKind::Ps1),
+        static_cast<int>(PlatformKind::Gba),
+        static_cast<int>(PlatformKind::Snes),
+        static_cast<int>(PlatformKind::Nes),
+    };
+
+    if (has_action(in.pressed, Action::Cancel)) {
+        overlay_ = AppOverlay::None;
+        platform_.play_sfx("back");
+        return;
+    }
+
+    if (in.backspace_pressed && !search_query_.empty()) {
+        search_query_.pop_back();
+        search_cursor_ = 0;
+        platform_.play_sfx("back");
+    }
+    if (!in.typed_chars.empty()) {
+        for (char c : in.typed_chars) {
+            if (c >= 32 && c < 127 && search_query_.size() < 32) {
+                search_query_.push_back(c);
+            }
+        }
+        search_cursor_ = 0;
+    }
+
+    if (has_action(in.pressed, Action::Info)) {
+        // Trigger Vita SceImeDialog OSK (no-op on Desktop where keyboard typing works directly)
+        std::string edited;
+        if (platform_.prompt_text_input("Search Library", search_query_, edited)) {
+            search_query_ = edited;
+            search_cursor_ = 0;
+        } else {
+            toast_msg_ = "Type on keyboard to filter (Vita opens OSK here)";
+            toast_timer_ = 2.0f;
+        }
+    } else if (has_action(in.pressed, Action::Menu)) {
+        search_query_.clear();
+        search_platform_filter_ = -1;
+        search_cursor_ = 0;
+        platform_.play_sfx("back");
+    } else if (has_action(in.pressed, Action::L1) || has_action(in.pressed, Action::R1) ||
+               has_action(in.pressed, Action::Left) || has_action(in.pressed, Action::Right)) {
+        int cur_idx = 0;
+        for (int i = 0; i < 8; ++i) {
+            if (kFilters[i] == search_platform_filter_) { cur_idx = i; break; }
+        }
+        int delta = (has_action(in.pressed, Action::L1) || has_action(in.pressed, Action::Left)) ? -1 : 1;
+        cur_idx = (cur_idx + 8 + delta) % 8;
+        search_platform_filter_ = kFilters[cur_idx];
+        search_cursor_ = 0;
+        platform_.play_sfx("navigate");
+    }
+
+    auto matches = filter_game_items(library_.games, search_query_, search_platform_filter_);
+    int n = static_cast<int>(matches.size());
+    if (n <= 0) {
+        search_cursor_ = 0;
+        return;
+    }
+    search_cursor_ = std::clamp(search_cursor_, 0, n - 1);
+    if (has_action(in.pressed, Action::Up)) {
+        search_cursor_ = (search_cursor_ + n - 1) % n;
+        platform_.play_sfx("navigate");
+    } else if (has_action(in.pressed, Action::Down)) {
+        search_cursor_ = (search_cursor_ + 1) % n;
+        platform_.play_sfx("navigate");
+    } else if (has_action(in.pressed, Action::Confirm)) {
+        GameItem chosen = *matches[static_cast<size_t>(search_cursor_)];
+        overlay_ = AppOverlay::None;
+        launch_item(chosen);
+    }
+}
+
+void LauncherApp::handle_player_picker_input(const InputState& in) {
+    const auto* sel = selected_item();
+    if (!sel || sel->is_folder) {
+        overlay_ = AppOverlay::None;
+        return;
+    }
+    auto choices = available_players_for_platform(sel->platform);
+    int n = static_cast<int>(choices.size());
+    if (has_action(in.pressed, Action::Cancel) || n == 0) {
+        overlay_ = AppOverlay::None;
+        platform_.play_sfx("back");
+        return;
+    }
+    player_cursor_ = std::clamp(player_cursor_, 0, n - 1);
+    if (has_action(in.pressed, Action::Up)) {
+        player_cursor_ = (player_cursor_ + n - 1) % n;
+        platform_.play_sfx("navigate");
+    } else if (has_action(in.pressed, Action::Down)) {
+        player_cursor_ = (player_cursor_ + 1) % n;
+        platform_.play_sfx("navigate");
+    } else if (has_action(in.pressed, Action::Confirm)) {
+        const auto& pick = choices[static_cast<size_t>(player_cursor_)];
+        player_overrides_[sel->id] = PlayerOverride{pick.backend, pick.core_name};
+        save_player_overrides(platform_.data_root(), player_overrides_);
+        apply_player_overrides(library_, player_overrides_);
+        rebuild_active_list();
+        restore_selection_from_state();
+        overlay_ = AppOverlay::None;
+        platform_.play_sfx("select");
+        toast_msg_ = "Player set: " + pick.label;
+        toast_timer_ = 2.4f;
     }
 }
 
@@ -1615,45 +1905,58 @@ void LauncherApp::render_game_info_overlay(const ThemePalette& pal) {
 }
 
 void LauncherApp::render_start_menu(const ThemePalette& pal) {
-    renderer_.draw_rect({0, 0, 960, 544}, Color{0, 0, 0, 0.45f});
-    Rect panel{290, 74, 380, 396};
+    renderer_.draw_rect({0, 0, 960, 544}, Color{0, 0, 0, 0.48f});
+    Rect panel{270, 56, 420, 432};
     renderer_.draw_glass_panel(panel, pal.glass_tint, pal.glass_rim, 20.0f, settings_.surface_material);
-    renderer_.draw_text(panel.x + 24, panel.y + 18, std::string(config::kDisplayName) + " Start Menu",
+    renderer_.draw_text(panel.x + 24, panel.y + 16, std::string(config::kDisplayName) + " Start Menu",
                         18.0f, pal.text_primary, TextAlign::Left, true);
 
-    static constexpr const char* kOpts[8] = {
+    std::vector<std::string> opts = {
+        "Search Library",
+        std::string("Sort Order: ") + sort_mode_name(sort_mode_),
+        "New Custom Folder",
         "Edit Grid (Move / Reflow Tiles)",
         "Manage Home Presets",
         "Log Pod (Playtime Analytics)",
         "Picnic Pod (Screenshot Gallery)",
-        "Switch 1-Row Mode (Docket / CoverFlow)",
         "Blur Shader Proof-of-Concept",
         "Settings",
         "Rescan Library",
     };
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < static_cast<int>(opts.size()); ++i) {
         bool sel = (i == menu_cursor_);
-        Rect r{panel.x + 18, panel.y + 56 + i * 40.0f, panel.w - 36, 34};
+        Rect r{panel.x + 18, panel.y + 52 + i * 36.0f, panel.w - 36, 31};
         if (sel) renderer_.draw_rect(r, pal.accent_start, 10.0f);
-        renderer_.draw_text(r.x + 14, r.y + 8, kOpts[i], 14.0f,
+        renderer_.draw_text(r.x + 14, r.y + 7, opts[static_cast<size_t>(i)], 13.5f,
                             sel ? Color{1, 1, 1, 1} : pal.text_primary, TextAlign::Left, sel);
     }
 }
 
 void LauncherApp::render_item_menu(const ThemePalette& pal) {
     const auto* item = selected_item();
-    renderer_.draw_rect({0, 0, 960, 544}, Color{0, 0, 0, 0.45f});
-    Rect panel{310, 150, 340, 240};
+    renderer_.draw_rect({0, 0, 960, 544}, Color{0, 0, 0, 0.48f});
+    Rect panel{280, 114, 400, 316};
     renderer_.draw_glass_panel(panel, pal.glass_tint, pal.glass_rim, 20.0f, settings_.surface_material);
-    renderer_.draw_text(panel.x + 22, panel.y + 18, item ? item->title : "Item Actions",
-                        16.0f, pal.text_primary, TextAlign::Left, true);
+    renderer_.draw_text(panel.x + 22, panel.y + 16, item ? item->title : "Item Actions",
+                        16.5f, pal.text_primary, TextAlign::Left, true);
 
-    const char* opts[4] = {"Launch Now", "Show Game Info", "Toggle Favorite", "Move Tile (Edit Grid)"};
-    for (int i = 0; i < 4; ++i) {
+    std::string player_row = "Change Player";
+    if (item && !item->is_folder) {
+        player_row += " (" + std::string(launch_backend_display_name(item->backend)) + ")";
+    }
+    std::vector<std::string> opts = {
+        "Launch Now",
+        "Show Game Info",
+        player_row,
+        "Toggle Favorite",
+        "Add to Custom Folder",
+        "Move Tile (Edit Grid)",
+    };
+    for (int i = 0; i < static_cast<int>(opts.size()); ++i) {
         bool sel = (i == menu_cursor_);
-        Rect r{panel.x + 18, panel.y + 56 + i * 42.0f, panel.w - 36, 34};
+        Rect r{panel.x + 18, panel.y + 54 + i * 40.0f, panel.w - 36, 34};
         if (sel) renderer_.draw_rect(r, pal.accent_start, 10.0f);
-        renderer_.draw_text(r.x + 14, r.y + 8, opts[i], 14.0f,
+        renderer_.draw_text(r.x + 14, r.y + 8, opts[static_cast<size_t>(i)], 13.5f,
                             sel ? Color{1, 1, 1, 1} : pal.text_primary, TextAlign::Left, sel);
     }
 }
@@ -1834,32 +2137,182 @@ void LauncherApp::render_picnic_pod(const ThemePalette& pal) {
 }
 
 void LauncherApp::render_quick_settings(const ThemePalette& pal) {
-    renderer_.draw_rect({0, 0, 960, 544}, Color{0, 0, 0, 0.35f});
-    float y = settings_.dock_on_top ? 200.0f : 52.0f;
-    Rect drawer{572, y, 364, 286};
+    renderer_.draw_rect({0, 0, 960, 544}, Color{0, 0, 0, 0.40f});
+    float y = settings_.dock_on_top ? 70.0f : 46.0f;
+    Rect drawer{532, y, 404, 446};
     renderer_.draw_glass_panel(drawer, pal.glass_tint, pal.glass_rim, 20.0f, settings_.surface_material);
-    renderer_.draw_text(drawer.x + 20, drawer.y + 16, "Quick Settings", 16.5f, pal.text_primary, TextAlign::Left, true);
+    renderer_.draw_text(drawer.x + 20, drawer.y + 14, "Quick Settings", 17.0f, pal.text_primary, TextAlign::Left, true);
 
-    struct QRow { std::string label; std::string val; };
+    int vol = std::clamp(platform_.get_system_volume(), 0, 30);
+    struct QRow { std::string label; std::string val; Color val_col; bool custom_col; };
     std::vector<QRow> rows = {
-        {"Surface Material", settings_.surface_material == SurfaceMaterial::Glass ? "GLASS" : "SOLID"},
-        {"Theme Mode", theme_mode_name(settings_.theme_mode)},
-        {"Dock Position", settings_.dock_on_top ? "Top" : "Bottom"},
-        {"UI Sound SFX", settings_.sound_enabled ? "ON" : "OFF"},
-        {"Mock Mode", settings_.mock_mode ? "ON" : "OFF"},
-        {"Export RTL PS Menu Theme", return_plugin_status_ == ReturnPluginStatus::ReturnToLauncher ? "Ready" : "N/A"},
+        {"System Volume", std::to_string(vol) + " / 30", pal.accent_end, false},
+        {"Surface Material", settings_.surface_material == SurfaceMaterial::Glass ? "GLASS" : "SOLID", pal.accent_end, false},
+        {"Theme Mode", theme_mode_name(settings_.theme_mode), pal.accent_end, false},
+        {"Dock Position", settings_.dock_on_top ? "Top" : "Bottom", pal.accent_end, false},
+        {"UI Sound SFX", settings_.sound_enabled ? "ON" : "OFF", pal.accent_end, false},
+        {"Mock Mode", settings_.mock_mode ? "ON" : "OFF", pal.accent_end, false},
+        {"Export RTL PS Menu Theme", return_plugin_status_ == ReturnPluginStatus::ReturnToLauncher ? "Ready" : "N/A", pal.accent_end, false},
+        {"Sleep Vita (Standby)", sleep_armed_ ? "ARMED - Confirm!" : "Confirm ->", sleep_armed_ ? pal.warning : pal.text_secondary, true},
+        {"Reboot Vita (Cold Reset)", reboot_armed_ ? "ARMED - Confirm!" : "Confirm ->", reboot_armed_ ? pal.danger : pal.text_secondary, true},
     };
     for (size_t i = 0; i < rows.size(); ++i) {
         bool sel = (static_cast<int>(i) == quick_cursor_);
-        Rect r{drawer.x + 14, drawer.y + 48 + static_cast<float>(i) * 35.0f, drawer.w - 28, 30};
-        if (sel) renderer_.draw_rect(r, pal.accent_start, 10.0f);
+        Rect r{drawer.x + 14, drawer.y + 46 + static_cast<float>(i) * 35.0f, drawer.w - 28, 30};
+        if (sel) {
+            Color bg = pal.accent_start;
+            if (i == 7 && sleep_armed_) bg = pal.warning;
+            else if (i == 8 && reboot_armed_) bg = pal.danger;
+            renderer_.draw_rect(r, bg, 10.0f);
+        }
         renderer_.draw_text(r.x + 12, r.y + 6, rows[i].label, 13.0f,
                             sel ? Color{1, 1, 1, 1} : pal.text_primary, TextAlign::Left, sel);
-        renderer_.draw_text(r.x + r.w - 12, r.y + 6, rows[i].val, 13.0f,
-                            sel ? Color{1, 1, 1, 1} : pal.accent_end, TextAlign::Right, sel);
+        if (i == 0) {
+            // Draw inline volume bar next to numeric readout
+            Rect bar{r.x + 150, r.y + 11, 130, 8};
+            renderer_.draw_rect(bar, sel ? Color{1, 1, 1, 0.30f} : pal.tile_bg, 4.0f);
+            renderer_.draw_rect({bar.x, bar.y, bar.w * (static_cast<float>(vol) / 30.0f), bar.h},
+                                sel ? Color{1, 1, 1, 0.95f} : pal.accent_start, 4.0f);
+        }
+        Color vc = sel ? Color{1, 1, 1, 1} : (rows[i].custom_col ? rows[i].val_col : pal.accent_end);
+        renderer_.draw_text(r.x + r.w - 12, r.y + 6, rows[i].val, 12.5f, vc, TextAlign::Right, sel);
     }
+
+    Rect runner_box{drawer.x + 14, drawer.y + 368, drawer.w - 28, 42};
+    renderer_.draw_rect(runner_box, pal.tile_bg, 10.0f);
+    renderer_.draw_text(runner_box.x + 10, runner_box.y + 5, "Detected Emulators / Runners:",
+                        11.0f, pal.text_secondary, TextAlign::Left, true);
+    std::string run_str = installed_runners_.empty() ? "None detected" : installed_runners_;
+    if (run_str.size() > 48) run_str = run_str.substr(0, 45) + "...";
+    renderer_.draw_text(runner_box.x + 10, runner_box.y + 21, run_str, 11.5f, pal.text_primary);
+
     renderer_.draw_text(drawer.x + 18, drawer.y + drawer.h - 24,
-                        "Select / Cancel: Close", 11.5f, pal.text_secondary);
+                        "Left/Right: Adjust   |   Select/Cancel: Close", 11.5f, pal.text_secondary);
+}
+
+void LauncherApp::render_search_overlay(const ThemePalette& pal) {
+    renderer_.draw_rect({0, 0, 960, 544}, Color{0, 0, 0, 0.54f});
+    Rect panel{64, 38, 832, 468};
+    renderer_.draw_glass_panel(panel, pal.glass_tint, pal.glass_rim, 22.0f, settings_.surface_material);
+
+    auto matches = filter_game_items(library_.games, search_query_, search_platform_filter_);
+    renderer_.draw_text(panel.x + 24, panel.y + 16, "Search Library", 20.0f, pal.text_primary, TextAlign::Left, true);
+    renderer_.draw_text(panel.x + panel.w - 24, panel.y + 20,
+                        std::to_string(matches.size()) + (matches.size() == 1 ? " match" : " matches"),
+                        13.0f, pal.accent_end, TextAlign::Right, true);
+
+    // Query input box
+    Rect input_box{panel.x + 24, panel.y + 50, panel.w - 48, 36};
+    renderer_.draw_rect(input_box, pal.tile_bg, 12.0f);
+    renderer_.draw_rect_outline(input_box, pal.accent_start, 1.5f, 12.0f);
+    bool blink = (static_cast<int>(anim_time_ * 2.0f) % 2 == 0);
+    if (search_query_.empty()) {
+        renderer_.draw_text(input_box.x + 14, input_box.y + 9,
+                            "Type to filter titles, or press Square for Vita OSK...",
+                            13.5f, pal.text_secondary);
+    } else {
+        renderer_.draw_text(input_box.x + 14, input_box.y + 9,
+                            search_query_ + (blink ? "_" : ""),
+                            14.5f, pal.text_primary, TextAlign::Left, true);
+    }
+
+    // Platform filter chips
+    struct Chip { const char* label; int filter; };
+    static constexpr Chip kChips[8] = {
+        {"All", -1},
+        {"PS Vita", static_cast<int>(PlatformKind::PsVita)},
+        {"Homebrew", static_cast<int>(PlatformKind::Homebrew)},
+        {"PSP", static_cast<int>(PlatformKind::Psp)},
+        {"PS1", static_cast<int>(PlatformKind::Ps1)},
+        {"GBA", static_cast<int>(PlatformKind::Gba)},
+        {"SNES", static_cast<int>(PlatformKind::Snes)},
+        {"NES", static_cast<int>(PlatformKind::Nes)},
+    };
+    float chip_w = 92.0f;
+    float chip_gap = 6.5f;
+    for (int i = 0; i < 8; ++i) {
+        bool active = (search_platform_filter_ == kChips[i].filter);
+        Rect cr{panel.x + 24 + i * (chip_w + chip_gap), panel.y + 96, chip_w, 26};
+        renderer_.draw_rect(cr, active ? pal.accent_start : pal.tile_bg, 13.0f);
+        renderer_.draw_text(cr.x + cr.w * 0.5f, cr.y + 6, kChips[i].label, 12.0f,
+                            active ? Color{1, 1, 1, 1} : pal.text_secondary, TextAlign::Center, active);
+    }
+
+    // Filtered results list
+    int total = static_cast<int>(matches.size());
+    if (total == 0) {
+        renderer_.draw_text(panel.x + panel.w * 0.5f, panel.y + 240,
+                            "No matching titles found. Press Triangle to clear filters.",
+                            15.0f, pal.text_secondary, TextAlign::Center);
+    } else {
+        int clamped_cur = std::clamp(search_cursor_, 0, total - 1);
+        int visible = std::min(total, 6);
+        int start = std::max(0, clamped_cur - 2);
+        if (start + visible > total) start = std::max(0, total - visible);
+
+        for (int k = 0; k < visible; ++k) {
+            int idx = start + k;
+            const auto* g = matches[static_cast<size_t>(idx)];
+            bool sel = (idx == clamped_cur);
+            Rect r{panel.x + 24, panel.y + 134 + k * 48.0f, panel.w - 48, 42};
+            renderer_.draw_rect(r, sel ? pal.accent_start.with_alpha(0.90f) : pal.tile_bg, 11.0f);
+            renderer_.draw_textured_rect({r.x + 8, r.y + 6, 30, 30}, get_texture(g->cover_path), {1, 1, 1, 1}, 6.0f);
+            renderer_.draw_text(r.x + 48, r.y + 6, g->title, 14.0f,
+                                sel ? Color{1, 1, 1, 1} : pal.text_primary, TextAlign::Left, true);
+            std::string sub = std::string(platform_short_name(g->platform)) + "  |  " +
+                              launch_backend_display_name(g->backend);
+            if (!g->core_name.empty()) sub += " (" + g->core_name + ")";
+            renderer_.draw_text(r.x + 48, r.y + 24, sub, 11.5f,
+                                sel ? Color{0.92f, 0.96f, 1.0f, 1.0f} : pal.text_secondary);
+            renderer_.draw_text(r.x + r.w - 14, r.y + 13, format_playtime(g->playtime_seconds), 12.0f,
+                                sel ? Color{1, 1, 1, 1} : pal.accent_end, TextAlign::Right, sel);
+        }
+    }
+
+    renderer_.draw_text(panel.x + 24, panel.y + panel.h - 28,
+                        "Confirm: Launch   |   L/R: Platform   |   Square: Vita OSK   |   Triangle: Clear   |   Cancel: Close",
+                        11.5f, pal.text_secondary);
+}
+
+void LauncherApp::render_player_picker(const ThemePalette& pal) {
+    const auto* sel = selected_item();
+    if (!sel || sel->is_folder) return;
+
+    renderer_.draw_rect({0, 0, 960, 544}, Color{0, 0, 0, 0.54f});
+    Rect panel{190, 102, 580, 340};
+    renderer_.draw_glass_panel(panel, pal.glass_tint, pal.glass_rim, 22.0f, settings_.surface_material);
+
+    renderer_.draw_text(panel.x + 24, panel.y + 18, "Select Player / Emulator Backend",
+                        18.5f, pal.text_primary, TextAlign::Left, true);
+    renderer_.draw_text(panel.x + 24, panel.y + 46,
+                        sel->title + "   (" + platform_short_name(sel->platform) + ")",
+                        13.5f, pal.accent_end, TextAlign::Left, true);
+
+    auto choices = available_players_for_platform(sel->platform);
+    int n = static_cast<int>(choices.size());
+    int cur = (n > 0) ? std::clamp(player_cursor_, 0, n - 1) : 0;
+
+    for (int i = 0; i < n && i < 4; ++i) {
+        const auto& c = choices[static_cast<size_t>(i)];
+        bool focused = (i == cur);
+        bool is_active = (c.backend == sel->backend &&
+                          (c.core_name.empty() || c.core_name == sel->core_name));
+        Rect r{panel.x + 22, panel.y + 82 + i * 52.0f, panel.w - 44, 44};
+        renderer_.draw_rect(r, focused ? pal.accent_start.with_alpha(0.92f) : pal.tile_bg, 12.0f);
+        renderer_.draw_text(r.x + 16, r.y + 7, c.label, 14.5f,
+                            focused ? Color{1, 1, 1, 1} : pal.text_primary, TextAlign::Left, true);
+        std::string meta = c.core_name.empty() ? "Direct Vita / Adrenaline launch" : ("Core: " + c.core_name);
+        renderer_.draw_text(r.x + 16, r.y + 25, meta, 11.5f,
+                            focused ? Color{0.92f, 0.96f, 1.0f, 1.0f} : pal.text_secondary);
+        if (is_active) {
+            renderer_.draw_text(r.x + r.w - 16, r.y + 14, "[ACTIVE]", 12.0f,
+                                focused ? Color{1, 1, 1, 1} : pal.success, TextAlign::Right, true);
+        }
+    }
+
+    renderer_.draw_text(panel.x + 24, panel.y + panel.h - 28,
+                        "Persisted per-game to players.ini   |   Confirm: Apply   |   Cancel: Back",
+                        12.0f, pal.text_secondary);
 }
 
 void LauncherApp::render_blur_poc(const ThemePalette& pal) {

@@ -30,6 +30,8 @@ set(CORE_SOURCES
   src/data/psp_media.cpp
   src/data/trophy_reader.cpp
   src/data/presets.cpp
+  src/data/player_overrides.cpp
+  src/data/custom_folders.cpp
   src/data/library.cpp
   src/theme/theme_loader.cpp
   src/platform/return_plugins.cpp
@@ -70,6 +72,7 @@ if(VITA)
     SceSysmodule_stub
     SceCommonDialog_stub
     SceSqlite_stub
+    SceAVConfig_stub
     SceCtrl_stub
     SceTouch_stub
     SceAppMgr_stub
@@ -145,6 +148,9 @@ else()
     src/data/sfo_parser.cpp
     src/data/psp_media.cpp
     src/data/presets.cpp
+    src/data/player_overrides.cpp
+    src/data/custom_folders.cpp
+    src/data/library.cpp
     src/theme/theme_loader.cpp
     src/platform/return_plugins.cpp
   )

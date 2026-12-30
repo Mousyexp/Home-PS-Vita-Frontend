@@ -27,6 +27,8 @@ public:
 
     void play_sfx(const std::string& sfx_name) override;
     void set_sound_enabled(bool enabled) override { sound_enabled_ = enabled; }
+    int get_system_volume() override { return sim_volume_; }
+    void set_system_volume(int vol) override;
 
     ReturnPluginStatus detect_return_plugin() override { return ReturnPluginStatus::None; }
     LaunchResult launch_game(const GameItem& item, bool mock_mode) override;
@@ -43,6 +45,7 @@ private:
     std::string asset_root_;
     std::string data_root_;
     bool sound_enabled_ = true;
+    int sim_volume_ = 22;
 
     uint32_t prev_held_ = 0;
     std::array<float, 12> repeat_timers_{};

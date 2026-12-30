@@ -5,7 +5,9 @@
 #include <vector>
 
 #include "core/types.hpp"
+#include "data/custom_folders.hpp"
 #include "data/library.hpp"
+#include "data/player_overrides.hpp"
 #include "data/presets.hpp"
 #include "data/trophy_reader.hpp"
 #include "platform/platform.hpp"
@@ -28,6 +30,8 @@ enum class AppOverlay {
     LogPod,
     PicnicPod,
     QuickSettings,
+    Search,
+    PlayerPicker,
 };
 
 struct StartupOptions {
@@ -66,6 +70,7 @@ private:
 
     ThemePalette active_palette() const;
     void refresh_selected_trophies();
+    void merge_custom_folders_into_library();
 
     void rebuild_active_list();
     void restore_selection_from_state();
@@ -85,6 +90,8 @@ private:
     void handle_log_pod_input(const InputState& in);
     void handle_picnic_pod_input(const InputState& in);
     void handle_quick_settings_input(const InputState& in);
+    void handle_search_input(const InputState& in);
+    void handle_player_picker_input(const InputState& in);
 
     void activate_selected_item(bool bypass_info);
     void launch_item(const GameItem& item);
@@ -92,6 +99,8 @@ private:
     void exit_folder();
     void cycle_zoom(int delta);
     void export_rtl_theme_if_active();
+    void create_custom_folder();
+    void add_selected_to_custom_folder();
 
     void render_backdrop(const ThemePalette& pal, bool for_blur_capture);
     void render_home(const ThemePalette& pal);
@@ -115,6 +124,8 @@ private:
     void render_log_pod(const ThemePalette& pal);
     void render_picnic_pod(const ThemePalette& pal);
     void render_quick_settings(const ThemePalette& pal);
+    void render_search_overlay(const ThemePalette& pal);
+    void render_player_picker(const ThemePalette& pal);
     void render_toast(const ThemePalette& pal);
 
     IPlatform& platform_;
@@ -127,17 +138,21 @@ private:
     LibraryData library_{};
     std::vector<GameItem> active_items_;
 
-    // Modular themes & Home presets
+    // Modular themes, Home presets, per-game player overrides, custom manual folders & sorting
     std::vector<CustomThemeDef> custom_themes_;
-    int active_custom_theme_idx_ = -1;  // -1 = Built-in
+    int active_custom_theme_idx_ = -1;
     std::vector<HomePreset> presets_;
+    PlayerOverrideMap player_overrides_;
+    std::vector<FolderItem> custom_folders_;
+    LibrarySortMode sort_mode_ = LibrarySortMode::Manual;
+    std::string installed_runners_;
 
     // Cached trophies for Game Info -> Achievements tab
     std::string cached_trophy_game_id_;
     TrophySetSummary cached_trophies_{};
 
     // Cached screenshot paths for Picnic Pod
-    std::vector<std::pair<std::string, std::string>> picnic_shots_;  // (label, image_path)
+    std::vector<std::pair<std::string, std::string>> picnic_shots_;
 
     AppOverlay overlay_ = AppOverlay::None;
     bool focus_on_dock_ = false;
@@ -147,7 +162,7 @@ private:
     int edit_picked_index_ = -1;
     std::vector<GameItem> edit_undo_snapshot_;
 
-    int game_info_tab_ = 0;          // 0=Info, 1=Media, 2=Achievements, 3=Activity
+    int game_info_tab_ = 0;
     bool game_info_tabs_open_ = false;
     int menu_cursor_ = 0;
     int settings_cursor_ = 0;
@@ -155,6 +170,14 @@ private:
     int preset_cursor_ = 0;
     int quick_cursor_ = 0;
     int picnic_cursor_ = 0;
+    int player_cursor_ = 0;
+    bool sleep_armed_ = false;
+    bool reboot_armed_ = false;
+
+    // Search overlay state
+    std::string search_query_;
+    int search_platform_filter_ = -1;  // -1 = All
+    int search_cursor_ = 0;
 
     // Touch hit-boxes populated during Home render
     std::vector<TileHitBox> last_tile_rects_;

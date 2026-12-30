@@ -26,6 +26,15 @@ public:
     void play_sfx(const std::string& sfx_name) override;
     void set_sound_enabled(bool enabled) override { sound_enabled_ = enabled; }
 
+    int get_system_volume() override;
+    void set_system_volume(int vol_0_to_30) override;
+    bool request_sleep() override;
+    bool request_reboot() override;
+    bool prompt_text_input(const std::string& title,
+                           const std::string& initial,
+                           std::string& out_text) override;
+    std::string installed_runners_summary() override;
+
     ReturnPluginStatus detect_return_plugin() override;
     LaunchResult launch_game(const GameItem& item, bool mock_mode) override;
     bool consume_playtime_logs(std::vector<std::pair<std::string, int>>& out_entries) override;

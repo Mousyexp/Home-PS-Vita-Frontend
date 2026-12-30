@@ -3,7 +3,9 @@
 #include <psp2/appmgr.h>
 #include <psp2/apputil.h>
 #include <psp2/audioout.h>
+#include <psp2/avconfig.h>
 #include <psp2/ctrl.h>
+#include <psp2/ime_dialog.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
@@ -14,6 +16,9 @@
 #include <psp2/sysmodule.h>
 #include <psp2/system_param.h>
 #include <psp2/touch.h>
+#include <vita2d.h>
+
+#include <algorithm>
 
 #include <cstdio>
 #include <cstring>
@@ -166,6 +171,7 @@ SystemTelemetry VitaPlatform::telemetry() {
     t.battery_charging = scePowerIsBatteryCharging() != 0;
     t.enter_is_circle = enter_is_circle_;
     t.platform_label = "PS Vita";
+    t.system_volume = get_system_volume();
 
     int state = 0;
     if (sceNetCtlInetGetState(&state) == 0) {
@@ -179,6 +185,102 @@ SystemTelemetry VitaPlatform::telemetry() {
         t.clock_text = buf;
     }
     return t;
+}
+
+int VitaPlatform::get_system_volume() {
+    int vol = 22;
+    if (sceAVConfigGetSystemVol(&vol) == 0) {
+        return std::clamp(vol, 0, 30);
+    }
+    return 22;
+}
+
+void VitaPlatform::set_system_volume(int vol_0_to_30) {
+    sceAVConfigSetSystemVol(std::clamp(vol_0_to_30, 0, 30));
+}
+
+bool VitaPlatform::request_sleep() {
+    return scePowerRequestStandby() >= 0;
+}
+
+bool VitaPlatform::request_reboot() {
+    return scePowerRequestColdReset() >= 0;
+}
+
+bool VitaPlatform::prompt_text_input(const std::string& title,
+                                     const std::string& initial,
+                                     std::string& out_text) {
+    uint16_t title_u16[64]{};
+    uint16_t init_u16[128]{};
+    uint16_t out_u16[128]{};
+
+    auto to_u16 = [](const std::string& s, uint16_t* dst, size_t max_len) {
+        size_t n = std::min(s.size(), max_len - 1);
+        for (size_t i = 0; i < n; ++i) dst[i] = static_cast<uint8_t>(s[i]);
+        dst[n] = 0;
+    };
+    to_u16(title, title_u16, 64);
+    to_u16(initial, init_u16, 128);
+
+    SceImeDialogParam param{};
+    sceImeDialogParamInit(&param);
+    param.supportedLanguages = 0;
+    param.languagesForced = SCE_FALSE;
+    param.type = SCE_IME_TYPE_BASIC_LATIN;
+    param.option = 0;
+    param.title = title_u16;
+    param.maxTextLength = 64;
+    param.initialText = init_u16;
+    param.inputTextBuffer = out_u16;
+
+    if (sceImeDialogInit(&param) < 0) return false;
+
+    bool finished = false;
+    while (!finished) {
+        vita2d_start_drawing();
+        vita2d_clear_screen();
+        vita2d_end_drawing();
+        vita2d_common_dialog_update();
+        vita2d_swap_buffers();
+        if (sceImeDialogGetStatus() == SCE_COMMON_DIALOG_STATUS_FINISHED) {
+            finished = true;
+        }
+    }
+
+    SceImeDialogResult res{};
+    sceImeDialogGetResult(&res);
+    sceImeDialogTerm();
+
+    if (res.button != SCE_IME_DIALOG_BUTTON_ENTER) return false;
+
+    std::string ascii;
+    for (size_t i = 0; i < 128 && out_u16[i] != 0; ++i) {
+        uint16_t ch = out_u16[i];
+        if (ch >= 32 && ch < 127) ascii.push_back(static_cast<char>(ch));
+    }
+    out_text = std::move(ascii);
+    return true;
+}
+
+std::string VitaPlatform::installed_runners_summary() {
+    struct RunnerCheck { const char* tid; const char* name; };
+    static constexpr RunnerCheck kRunners[] = {
+        {"PSPEMUCFW", "Adrenaline"},
+        {"RETROVITA", "RetroArch"},
+        {"EMU4VPLUS", "Emu4Vita++"},
+        {"DEDALUSX64", "DaedalusX64"},
+        {"FLYCAST00", "Flycast"},
+    };
+    std::string list;
+    for (const auto& r : kRunners) {
+        SceIoStat st{};
+        std::string p = std::string("ux0:app/") + r.tid + "/eboot.bin";
+        if (sceIoGetstat(p.c_str(), &st) >= 0) {
+            if (!list.empty()) list += ", ";
+            list += r.name;
+        }
+    }
+    return list.empty() ? "None detected (Native Vita only)" : list;
 }
 
 void VitaPlatform::play_sfx(const std::string& sfx_name) {

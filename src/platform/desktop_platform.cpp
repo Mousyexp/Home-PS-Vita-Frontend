@@ -43,10 +43,12 @@ bool DesktopPlatform::init() {
     if (audio_dev_ != 0) {
         SDL_PauseAudioDevice(audio_dev_, 0);
     }
+    SDL_StartTextInput();
     return true;
 }
 
 void DesktopPlatform::shutdown() {
+    SDL_StopTextInput();
     if (audio_dev_ != 0) {
         SDL_CloseAudioDevice(audio_dev_);
         audio_dev_ = 0;
@@ -58,12 +60,26 @@ void DesktopPlatform::shutdown() {
     SDL_Quit();
 }
 
+void DesktopPlatform::set_system_volume(int vol) {
+    if (vol < 0) vol = 0;
+    if (vol > 30) vol = 30;
+    sim_volume_ = vol;
+}
+
 void DesktopPlatform::poll_input(InputState& out, float dt_sec) {
     out = InputState{};
 
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_QUIT) out.quit_requested = true;
+        else if (ev.type == SDL_TEXTINPUT) {
+            for (const char* p = ev.text.text; *p; ++p) {
+                unsigned char c = static_cast<unsigned char>(*p);
+                if (c >= 32 && c < 127) out.typed_chars.push_back(static_cast<char>(c));
+            }
+        } else if (ev.type == SDL_KEYDOWN && ev.key.keysym.scancode == SDL_SCANCODE_BACKSPACE) {
+            out.backspace_pressed = true;
+        }
     }
 
     const uint8_t* keys = SDL_GetKeyboardState(nullptr);
@@ -84,7 +100,6 @@ void DesktopPlatform::poll_input(InputState& out, float dt_sec) {
     if (keys[SDL_SCANCODE_E] || keys[SDL_SCANCODE_PAGEDOWN]) held |= static_cast<uint32_t>(Action::R1);
 
     uint32_t pressed = held & ~prev_held_;
-    // PS3/Vita-style directional repeat: 300ms initial delay, then every 55ms
     for (int bit = 0; bit < 4; ++bit) {
         uint32_t mask = 1u << bit;
         if (held & mask) {
@@ -106,7 +121,6 @@ void DesktopPlatform::poll_input(InputState& out, float dt_sec) {
     out.pressed = pressed;
     prev_held_ = held;
 
-    // Mouse simulates PS Vita front touchscreen
     int mx = 0, my = 0;
     uint32_t mb = SDL_GetMouseState(&mx, &my);
     bool down = (mb & SDL_BUTTON(SDL_BUTTON_LEFT)) != 0;
@@ -126,6 +140,7 @@ SystemTelemetry DesktopPlatform::telemetry() {
     t.battery_percent = 87;
     t.battery_charging = false;
     t.wifi_connected = true;
+    t.system_volume = sim_volume_;
     t.platform_label = "Desktop Preview";
 
     std::time_t now = std::time(nullptr);

@@ -40,12 +40,17 @@ struct InputState {
     bool touch_released = false;
     Vec2 touch_pos{};
     Vec2 touch_delta{};
+
+    // Desktop keyboard text input for Search / Folder naming (Vita uses SceImeDialog)
+    std::string typed_chars;
+    bool backspace_pressed = false;
 };
 
 struct SystemTelemetry {
     int battery_percent = 100;
     bool battery_charging = false;
     bool wifi_connected = true;
+    int system_volume = 22;  // 0..30 on PS Vita
     std::string clock_text = "12:00";
     std::string platform_label = "Desktop";
     bool enter_is_circle = false;
@@ -73,6 +78,18 @@ public:
 
     virtual void play_sfx(const std::string& sfx_name) = 0;
     virtual void set_sound_enabled(bool enabled) = 0;
+
+    // Hardware controls (real Vita SDK on hardware, safe simulated behavior on Desktop)
+    virtual int get_system_volume() { return 22; }
+    virtual void set_system_volume(int /*vol_0_to_30*/) {}
+    virtual bool request_sleep() { return false; }
+    virtual bool request_reboot() { return false; }
+    virtual bool prompt_text_input(const std::string& /*title*/,
+                                   const std::string& /*initial*/,
+                                   std::string& /*out_text*/) {
+        return false;
+    }
+    virtual std::string installed_runners_summary() { return "Mock (Vita, Adrenaline, RetroArch, Emu4Vita++)"; }
 
     virtual ReturnPluginStatus detect_return_plugin() = 0;
     virtual LaunchResult launch_game(const GameItem& item, bool mock_mode) = 0;

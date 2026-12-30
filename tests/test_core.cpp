@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "core/config.hpp"
+#include "data/custom_folders.hpp"
+#include "data/player_overrides.hpp"
 #include "data/presets.hpp"
 #include "data/psp_media.hpp"
 #include "data/sfo_parser.hpp"
@@ -296,7 +298,101 @@ int main() {
     CHECK(loaded_presets.back().name == "My Vita Preset");
     CHECK(loaded_presets.back().one_row_style == OneRowStyle::CoverFlow);
 
+    // 10. Per-game player overrides persistence & application
+    auto ps1_choices = available_players_for_platform(PlatformKind::Ps1);
+    CHECK(ps1_choices.size() >= 3);
+    PlayerOverrideMap pom;
+    pom["ps1_symphony"] = PlayerOverride{LaunchBackend::Emu4VitaPlus, "pcsx_rearmed"};
+    pom["gba_metroid"] = PlayerOverride{LaunchBackend::RetroArch, "mgba_libretro"};
+    CHECK(save_player_overrides(tmp_dir, pom));
+    auto loaded_pom = load_player_overrides(tmp_dir);
+    CHECK(loaded_pom.size() == 2);
+    CHECK(loaded_pom["ps1_symphony"].backend == LaunchBackend::Emu4VitaPlus);
+    CHECK(loaded_pom["ps1_symphony"].core_name == "pcsx_rearmed");
+    CHECK(loaded_pom["gba_metroid"].core_name == "mgba_libretro");
+
+    LibraryData test_lib;
+    GameItem g_ps1;
+    g_ps1.id = "ps1_symphony";
+    g_ps1.title = "Symphony Castle";
+    g_ps1.platform = PlatformKind::Ps1;
+    g_ps1.backend = LaunchBackend::AdrenalineAutorun;
+    g_ps1.title_id = "PSPEMUCFW";
+    g_ps1.playtime_seconds = 1200;
+    GameItem g_gba;
+    g_gba.id = "gba_metroid";
+    g_gba.title = "Metroid Orbit";
+    g_gba.platform = PlatformKind::Gba;
+    g_gba.backend = LaunchBackend::RetroArch;
+    g_gba.core_name = "gpsp_libretro";
+    g_gba.playtime_seconds = 4800;
+    GameItem g_vita;
+    g_vita.id = "PCSA00011";
+    g_vita.title = "Alpha Drift";
+    g_vita.platform = PlatformKind::PsVita;
+    g_vita.backend = LaunchBackend::VitaApp;
+    g_vita.playtime_seconds = 300;
+    test_lib.games = {g_ps1, g_gba, g_vita};
+    test_lib.home_items = test_lib.games;
+    apply_player_overrides(test_lib, loaded_pom);
+    CHECK(test_lib.games[0].backend == LaunchBackend::Emu4VitaPlus);
+    CHECK(test_lib.games[0].title_id == "EMU4VPLUS");
+    CHECK(test_lib.games[1].core_name == "mgba_libretro");
+    CHECK(test_lib.home_items[0].backend == LaunchBackend::Emu4VitaPlus);
+
+    // 11. Custom manual folders round-trip (smart folders ignored on save)
+    std::vector<FolderItem> cfolders;
+    FolderItem smart_f;
+    smart_f.id = "smart_psvita";
+    smart_f.name = "PS Vita";
+    smart_f.smart = true;
+    FolderItem manual_f;
+    manual_f.id = "custom_rpgs";
+    manual_f.name = "Weekend RPGs";
+    manual_f.smart = false;
+    manual_f.badge_color = Color::from_hex(0xE68A4C);
+    manual_f.item_ids = {"ps1_symphony", "gba_metroid"};
+    cfolders.push_back(smart_f);
+    cfolders.push_back(manual_f);
+    CHECK(save_custom_folders(tmp_dir, cfolders));
+    auto loaded_cf = load_custom_folders(tmp_dir);
+    CHECK(loaded_cf.size() == 1);
+    CHECK(loaded_cf[0].id == "custom_rpgs");
+    CHECK(loaded_cf[0].name == "Weekend RPGs");
+    CHECK(loaded_cf[0].item_ids.size() == 2);
+    CHECK(loaded_cf[0].item_ids[1] == "gba_metroid");
+
+    // 12. Library sorting (folders pinned first) & search filtering
+    GameItem folder_tile;
+    folder_tile.id = "custom_rpgs";
+    folder_tile.title = "Zzz Folder";
+    folder_tile.is_folder = true;
+    std::vector<GameItem> sortable = {g_ps1, g_gba, g_vita, folder_tile};
+    sort_game_items(sortable, LibrarySortMode::TitleAZ);
+    CHECK(sortable[0].is_folder);
+    CHECK(sortable[1].title == "Alpha Drift");
+    CHECK(sortable[2].title == "Metroid Orbit");
+    CHECK(sortable[3].title == "Symphony Castle");
+
+    sort_game_items(sortable, LibrarySortMode::MostPlayed);
+    CHECK(sortable[0].is_folder);
+    CHECK(sortable[1].id == "gba_metroid");
+    CHECK(sortable[2].id == "ps1_symphony");
+
+    sort_game_items(sortable, LibrarySortMode::Platform);
+    CHECK(sortable[0].is_folder);
+    CHECK(sortable[1].platform == PlatformKind::PsVita);
+    CHECK(sortable[2].platform == PlatformKind::Ps1);
+    CHECK(sortable[3].platform == PlatformKind::Gba);
+
+    auto f_all = filter_game_items(test_lib.games, "orbit", -1);
+    CHECK(f_all.size() == 1 && f_all[0]->id == "gba_metroid");
+    auto f_ps1 = filter_game_items(test_lib.games, "", static_cast<int>(PlatformKind::Ps1));
+    CHECK(f_ps1.size() == 1 && f_ps1[0]->id == "ps1_symphony");
+    auto f_none = filter_game_items(test_lib.games, "orbit", static_cast<int>(PlatformKind::Ps1));
+    CHECK(f_none.empty());
+
     std::filesystem::remove_all(tmp_dir);
-    std::printf("ALL 9 COCOON CORE UNIT TEST SUITES PASSED!\n");
+    std::printf("ALL 12 COCOON CORE UNIT TEST SUITES PASSED!\n");
     return 0;
 }
