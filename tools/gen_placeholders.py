@@ -73,9 +73,12 @@ def gen_sce_sys():
     d.ellipse((34, 22, 94, 106), fill=(255, 255, 255, 240))
     d.arc((28, 44, 100, 92), 18, 162, fill=(32, 188, 140, 255), width=6)
     d.arc((32, 62, 96, 104), 22, 158, fill=(32, 188, 140, 255), width=6)
-    icon.convert("RGB").save(SCE_SYS / "icon0.png", "PNG")
+    # PS Vita LiveArea SceShell strictly requires 8-bit indexed palette (PNG8) for icon0/bg/startup!
+    icon.convert("RGB").quantize(colors=256, method=Image.Quantize.MEDIANCUT).save(
+        SCE_SYS / "icon0.png", "PNG", optimize=True
+    )
 
-    # 840x500 LiveArea background (soft Cocoon mint + diagonal diamonds)
+    # 840x500 LiveArea background (soft Cocoon mint + diagonal diamonds, PNG8)
     bg = make_gradient(840, 500, (36, 212, 154), (24, 174, 138), diagonal=True)
     ov = Image.new("RGBA", (840, 500), (0, 0, 0, 0))
     od = ImageDraw.Draw(ov)
@@ -86,9 +89,11 @@ def gen_sce_sys():
             pts = [(ox + 22, oy), (ox + 96, oy), (ox + 74, oy + 72), (ox, oy + 72)]
             od.polygon(pts, fill=(255, 255, 255, 24))
     bg = Image.alpha_composite(bg, ov)
-    bg.convert("RGB").save(SCE_SYS / "livearea" / "contents" / "bg.png", "PNG")
+    bg.convert("RGB").quantize(colors=256, method=Image.Quantize.MEDIANCUT).save(
+        SCE_SYS / "livearea" / "contents" / "bg.png", "PNG", optimize=True
+    )
 
-    # 280x158 LiveArea startup gate
+    # 280x158 LiveArea startup gate (PNG8 with indexed alpha via FASTOCTREE)
     st = Image.new("RGBA", (280, 158), (0, 0, 0, 0))
     d = ImageDraw.Draw(st)
     d.rounded_rectangle((14, 34, 266, 124), radius=32, fill=(255, 255, 255, 242), outline=(42, 216, 154, 255), width=4)
@@ -96,7 +101,9 @@ def gen_sce_sys():
     d.polygon([(64, 67), (64, 91), (84, 79)], fill=(255, 255, 255, 255))
     d.rounded_rectangle((112, 66, 232, 78), radius=6, fill=(28, 36, 50, 235))
     d.rounded_rectangle((112, 86, 196, 95), radius=4, fill=(104, 120, 142, 200))
-    st.save(SCE_SYS / "livearea" / "contents" / "startup.png", "PNG")
+    st.quantize(colors=256, method=Image.Quantize.FASTOCTREE).save(
+        SCE_SYS / "livearea" / "contents" / "startup.png", "PNG", optimize=True
+    )
 
     (SCE_SYS / "livearea" / "contents" / "template.xml").write_text(
         '<?xml version="1.0" encoding="utf-8"?>\n'
