@@ -38,15 +38,15 @@ void FontAtlasManager::shutdown(IRenderer& renderer) {
 
 namespace {
 int snap_font_bucket(int pixel_size) {
-    if (pixel_size <= 15) return 14;
-    if (pixel_size <= 20) return 18;
-    if (pixel_size <= 27) return 24;
-    return 32;
+    // 2x supersampled buckets so linear GPU downsampling produces crisp, noise-free Cocoon typography!
+    if (pixel_size <= 15) return 28;
+    if (pixel_size <= 21) return 38;
+    return 52;
 }
 }  // namespace
 
 void FontAtlasManager::prebake_all(IRenderer& renderer) {
-    static constexpr int kBuckets[4] = {14, 18, 24, 32};
+    static constexpr int kBuckets[3] = {14, 18, 26};
     for (int sz : kBuckets) {
         get_page(renderer, sz, false);
         get_page(renderer, sz, true);
@@ -63,41 +63,46 @@ const FontAtlasPage* FontAtlasManager::get_page(IRenderer& renderer, int pixel_s
     FT_Face face = (bold && face_bold_) ? face_bold_ : face_reg_;
     FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(bucket));
 
-    const int atlas_w = 512;
-    const int atlas_h = 256;
-    std::vector<uint8_t> rgba(static_cast<size_t>(atlas_w) * static_cast<size_t>(atlas_h) * 4, 0);
+    const int atlas_w = (bucket > 40) ? 1024 : 512;
+    const int atlas_h = 512;
+    // CRITICAL: Fill empty texels with (255, 255, 255, 0) instead of (0, 0, 0, 0) so GPU bilinear
+    // filtering NEVER blends glyph edges with black RGB (eliminates dark/noisy fringes on light UI!).
+    std::vector<uint8_t> rgba(static_cast<size_t>(atlas_w) * static_cast<size_t>(atlas_h) * 4, 255);
+    for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 0;
 
     FontAtlasPage page{};
     page.tex_w = atlas_w;
     page.tex_h = atlas_h;
     page.pixel_size = bucket;
-    page.ascender = static_cast<float>(face->size->metrics.ascender >> 6);
-    page.line_height = static_cast<float>(face->size->metrics.height >> 6);
+    page.ascender = static_cast<float>(face->size->metrics.ascender) / 64.0f;
+    page.line_height = static_cast<float>(face->size->metrics.height) / 64.0f;
 
-    int pen_x = 2;
-    int pen_y = 2;
+    constexpr int kPad = 4;
+    int pen_x = kPad;
+    int pen_y = kPad;
     int row_h = 0;
 
     for (int c = 32; c < 127; ++c) {
-        if (FT_Load_Char(face, static_cast<FT_ULong>(c), FT_LOAD_RENDER) != 0) continue;
+        if (FT_Load_Char(face, static_cast<FT_ULong>(c), FT_LOAD_RENDER | FT_LOAD_TARGET_NORMAL) != 0) continue;
         FT_GlyphSlot g = face->glyph;
         int gw = static_cast<int>(g->bitmap.width);
         int gh = static_cast<int>(g->bitmap.rows);
 
-        if (pen_x + gw + 2 >= atlas_w) {
-            pen_x = 2;
-            pen_y += row_h + 2;
+        if (pen_x + gw + kPad >= atlas_w) {
+            pen_x = kPad;
+            pen_y += row_h + kPad;
             row_h = 0;
         }
-        if (pen_y + gh + 2 >= atlas_h) break;
+        if (pen_y + gh + kPad >= atlas_h) break;
 
         for (int y = 0; y < gh; ++y) {
             for (int x = 0; x < gw; ++x) {
-                uint8_t a = g->bitmap.buffer[y * g->bitmap.pitch + x];
+                uint8_t raw_a = g->bitmap.buffer[y * g->bitmap.pitch + x];
+                if (raw_a == 0) continue;
+                // Gentle Skia-like gamma lift (0.80) so Nunito strokes look full, smooth, and crisp
+                float nf = static_cast<float>(raw_a) / 255.0f;
+                uint8_t a = static_cast<uint8_t>(std::clamp(std::pow(nf, 0.80f) * 255.0f + 0.5f, 0.0f, 255.0f));
                 size_t idx = (static_cast<size_t>(pen_y + y) * atlas_w + (pen_x + x)) * 4;
-                rgba[idx + 0] = 255;
-                rgba[idx + 1] = 255;
-                rgba[idx + 2] = 255;
                 rgba[idx + 3] = a;
             }
         }
@@ -111,9 +116,9 @@ const FontAtlasPage* FontAtlasManager::get_page(IRenderer& renderer, int pixel_s
         m.h = static_cast<float>(gh);
         m.bearing_x = static_cast<float>(g->bitmap_left);
         m.bearing_y = static_cast<float>(g->bitmap_top);
-        m.advance = static_cast<float>(g->advance.x >> 6);
+        m.advance = static_cast<float>(g->advance.x) / 64.0f;
 
-        pen_x += gw + 2;
+        pen_x += gw + kPad;
         row_h = std::max(row_h, gh);
     }
 

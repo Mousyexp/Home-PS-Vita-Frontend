@@ -43,6 +43,12 @@ public:
 private:
     static int audio_thread_entry(unsigned int args, void* argp);
     void audio_thread_loop();
+    void preload_all_sfx();
+
+    struct ActiveVoice {
+        const std::vector<int16_t>* pcm = nullptr;
+        size_t pos = 0;
+    };
 
     bool enter_is_circle_ = false;
     bool sound_enabled_ = true;
@@ -52,10 +58,9 @@ private:
 
     int audio_port_ = -1;
     int audio_thread_ = -1;
-    int audio_sema_ = -1;
     int audio_mutex_ = -1;
     volatile bool audio_running_ = false;
-    std::vector<int16_t> pending_sfx_pcm_;
+    std::array<ActiveVoice, 8> active_voices_{};
 
     uint32_t prev_held_ = 0;
     std::array<float, 12> repeat_timers_{};

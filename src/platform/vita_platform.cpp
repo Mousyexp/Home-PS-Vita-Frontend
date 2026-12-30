@@ -36,7 +36,7 @@ namespace cocoon {
 namespace {
 
 constexpr const char* kValDir = "ux0:data/VitaAutoLauncher";
-constexpr int kAudioChunkFrames = 512;
+constexpr int kAudioChunkFrames = 256;  // 5.3ms low-latency buffer @ 48kHz
 
 std::string read_file_str(const std::string& path) {
     std::ifstream ifs(path);
@@ -54,7 +54,7 @@ void write_small_file(const std::string& path, const std::string& text) {
     }
 }
 
-bool load_wav_pcm_44100_stereo(const std::string& path, std::vector<int16_t>& out_pcm) {
+bool load_wav_pcm_48000_stereo(const std::string& path, std::vector<int16_t>& out_pcm) {
     std::ifstream ifs(path, std::ios::binary);
     if (!ifs) return false;
     char riff[12]{};
@@ -94,33 +94,73 @@ int VitaPlatform::audio_thread_entry(unsigned int /*args*/, void* argp) {
     return 0;
 }
 
+void VitaPlatform::preload_all_sfx() {
+    static constexpr const char* kAllSfx[] = {
+        "navigate", "pop", "select", "back", "folder_open", "launch",
+        "zoom_in", "zoom_out", "toggle", "toggle_off", "context_menu",
+        "start_modal_open", "status_open", "status_close", "open_edit",
+        "favorite", "hero_info_on", "hero_info_off", "hero_info_tab",
+        "page_change", "pickup", "place", "slider_up", "slider_down",
+    };
+    for (const char* name : kAllSfx) {
+        std::vector<int16_t> pcm;
+        if (load_wav_pcm_48000_stereo(asset_root() + "/audio/sfx/" + name + ".wav", pcm)) {
+            if (pcm.size() > 48000 * 2 * 2) pcm.resize(48000 * 2 * 2);
+            sfx_pcm_.emplace(name, std::move(pcm));
+        }
+    }
+}
+
 void VitaPlatform::audio_thread_loop() {
-    std::vector<int16_t> local_pcm;
-    std::vector<int16_t> chunk(kAudioChunkFrames * 2, 0);
+    // Continuous 8-voice polyphonic 48kHz stereo mixer on SCE_AUDIO_OUT_PORT_TYPE_MAIN.
+    // Feeding continuous output keeps Vita audio DMA warm so short transients (like 4ms navigate)
+    // NEVER clip and rapid D-pad navigation overlaps cleanly just like Cocoon's Android SoundPool!
+    constexpr size_t kChunkSamples = static_cast<size_t>(kAudioChunkFrames * 2);
+    std::array<int32_t, kChunkSamples> mix_buf{};
+    std::array<int16_t, kChunkSamples> out_buf{};
 
     while (audio_running_) {
-        if (sceKernelWaitSema(audio_sema_, 1, nullptr) < 0) break;
-        if (!audio_running_) break;
+        mix_buf.fill(0);
+        bool any_active = false;
 
         if (audio_mutex_ >= 0 && sceKernelLockMutex(audio_mutex_, 1, nullptr) >= 0) {
-            local_pcm.swap(pending_sfx_pcm_);
-            pending_sfx_pcm_.clear();
+            for (auto& v : active_voices_) {
+                if (!v.pcm) continue;
+                const auto& data = *v.pcm;
+                size_t rem = (v.pos < data.size()) ? (data.size() - v.pos) : 0;
+                if (rem == 0) {
+                    v.pcm = nullptr;
+                    v.pos = 0;
+                    continue;
+                }
+                any_active = true;
+                size_t n = std::min(kChunkSamples, rem);
+                for (size_t i = 0; i < n; ++i) {
+                    mix_buf[i] += static_cast<int32_t>(data[v.pos + i]);
+                }
+                v.pos += n;
+                if (v.pos >= data.size()) {
+                    v.pcm = nullptr;
+                    v.pos = 0;
+                }
+            }
             sceKernelUnlockMutex(audio_mutex_, 1);
         }
 
-        if (local_pcm.empty() || audio_port_ < 0) continue;
-
-        const size_t total_samples = local_pcm.size();
-        const size_t chunk_samples = static_cast<size_t>(kAudioChunkFrames * 2);
-        for (size_t off = 0; off < total_samples && audio_running_; off += chunk_samples) {
-            size_t avail = std::min(chunk_samples, total_samples - off);
-            std::memcpy(chunk.data(), local_pcm.data() + off, avail * sizeof(int16_t));
-            if (avail < chunk_samples) {
-                std::memset(chunk.data() + avail, 0, (chunk_samples - avail) * sizeof(int16_t));
+        if (any_active) {
+            for (size_t i = 0; i < kChunkSamples; ++i) {
+                int32_t s = mix_buf[i];
+                if (s > 32767) s = 32767;
+                else if (s < -32768) s = -32768;
+                out_buf[i] = static_cast<int16_t>(s);
             }
-            sceAudioOutOutput(audio_port_, chunk.data());
+        } else {
+            out_buf.fill(0);
         }
-        local_pcm.clear();
+
+        if (audio_port_ >= 0) {
+            sceAudioOutOutput(audio_port_, out_buf.data());
+        }
     }
 }
 
@@ -162,15 +202,17 @@ bool VitaPlatform::init() {
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(data_root().c_str(), 0777);
 
-    // Non-blocking background SFX worker thread (44.1 kHz stereo, zero render-loop stalls!)
-    audio_port_ = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM, kAudioChunkFrames, 44100, SCE_AUDIO_OUT_MODE_STEREO);
+    // Preload all 24 real 48kHz Cocoon SFX into RAM once so first button presses never stall on I/O!
+    preload_all_sfx();
+
+    // Continuous 48 kHz stereo MAIN audio port (5.3ms chunks, 8-voice polyphony)
+    audio_port_ = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, kAudioChunkFrames, 48000, SCE_AUDIO_OUT_MODE_STEREO);
     if (audio_port_ >= 0) {
-        audio_sema_ = sceKernelCreateSema("cocoon_sfx_sema", 0, 0, 8, nullptr);
         audio_mutex_ = sceKernelCreateMutex("cocoon_sfx_mtx", 0, 0, nullptr);
         audio_running_ = true;
         audio_thread_ = sceKernelCreateThread("cocoon_sfx_thr", &VitaPlatform::audio_thread_entry,
-                                              0x10000100, 0x10000, 0, 0, nullptr);
-        if (audio_thread_ >= 0 && audio_sema_ >= 0 && audio_mutex_ >= 0) {
+                                              0x100000F8, 0x10000, 0, 0, nullptr);
+        if (audio_thread_ >= 0 && audio_mutex_ >= 0) {
             VitaPlatform* self = this;
             sceKernelStartThread(audio_thread_, sizeof(self), &self);
         } else {
@@ -185,16 +227,11 @@ bool VitaPlatform::init() {
 void VitaPlatform::shutdown() {
     if (audio_running_) {
         audio_running_ = false;
-        if (audio_sema_ >= 0) sceKernelSignalSema(audio_sema_, 1);
         if (audio_thread_ >= 0) {
             sceKernelWaitThreadEnd(audio_thread_, nullptr, nullptr);
             sceKernelDeleteThread(audio_thread_);
             audio_thread_ = -1;
         }
-    }
-    if (audio_sema_ >= 0) {
-        sceKernelDeleteSema(audio_sema_);
-        audio_sema_ = -1;
     }
     if (audio_mutex_ >= 0) {
         sceKernelDeleteMutex(audio_mutex_);
@@ -411,23 +448,28 @@ std::string VitaPlatform::installed_runners_summary() {
 }
 
 void VitaPlatform::play_sfx(const std::string& sfx_name) {
-    if (!sound_enabled_ || audio_port_ < 0 || !audio_running_) return;
+    if (!sound_enabled_ || audio_port_ < 0 || !audio_running_ || audio_mutex_ < 0) return;
     auto it = sfx_pcm_.find(sfx_name);
-    if (it == sfx_pcm_.end()) {
-        std::vector<int16_t> pcm;
-        if (!load_wav_pcm_44100_stereo(asset_root() + "/audio/sfx/" + sfx_name + ".wav", pcm)) {
-            return;
+    if (it == sfx_pcm_.end() || it->second.empty()) return;
+
+    if (sceKernelTryLockMutex(audio_mutex_, 1) >= 0) {
+        size_t slot = 0;
+        size_t best_pos = 0;
+        bool found_free = false;
+        for (size_t i = 0; i < active_voices_.size(); ++i) {
+            if (!active_voices_[i].pcm) {
+                slot = i;
+                found_free = true;
+                break;
+            }
+            if (active_voices_[i].pos > best_pos) {
+                best_pos = active_voices_[i].pos;
+                slot = i;
+            }
         }
-        // Cap individual UI clip at ~1.0s stereo (44.1 kHz) so real Cocoon chimes play cleanly
-        if (pcm.size() > 44100 * 2) pcm.resize(44100 * 2);
-        it = sfx_pcm_.emplace(sfx_name, std::move(pcm)).first;
-    }
-    if (!it->second.empty() && audio_mutex_ >= 0 && audio_sema_ >= 0) {
-        if (sceKernelTryLockMutex(audio_mutex_, 1) >= 0) {
-            pending_sfx_pcm_ = it->second;
-            sceKernelUnlockMutex(audio_mutex_, 1);
-            sceKernelSignalSema(audio_sema_, 1);
-        }
+        (void)found_free;
+        active_voices_[slot] = ActiveVoice{&it->second, 0};
+        sceKernelUnlockMutex(audio_mutex_, 1);
     }
 }
 

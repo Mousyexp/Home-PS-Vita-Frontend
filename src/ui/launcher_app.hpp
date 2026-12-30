@@ -13,13 +13,28 @@
 #include "data/trophy_reader.hpp"
 #include "data/user_meta.hpp"
 #include "platform/platform.hpp"
+#include "render/async_image_loader.hpp"
 #include "render/renderer.hpp"
 #include "theme/theme_loader.hpp"
 #include "ui/theme.hpp"
 
+#include <array>
 #include <unordered_set>
 
 namespace cocoon {
+
+struct Spring1D {
+    float value = 0.0f;
+    float vel = 0.0f;
+    void reset(float v) { value = v; vel = 0.0f; }
+    void kick(float dv) { vel += dv; }
+    void step(float target, float stiffness, float damping, float dt) {
+        float clamped_dt = (dt > 0.025f) ? 0.025f : dt;
+        float force = (target - value) * stiffness - vel * damping;
+        vel += force * clamped_dt;
+        value += vel * clamped_dt;
+    }
+};
 
 enum class AppOverlay {
     None,
@@ -78,11 +93,15 @@ private:
     void ensure_picnic_shots_loaded();
     void preload_initial_art();
 
+    void evict_art_cache_if_needed();
     TextureId load_texture_offscreen(const std::string& path);
     void process_pending_textures(int max_per_frame);
-    TextureId get_texture(const std::string& path);
+    TextureId get_texture(const std::string& path, float* out_fade_alpha = nullptr);
     TextureId get_icon(const std::string& name);
     TextureId get_ui_texture(const std::string& name);
+
+    void update_animations(float dt_sec);
+    float smooth_menu_highlight(float target_y);
 
     ThemePalette active_palette() const;
     void refresh_selected_trophies();
@@ -158,6 +177,7 @@ private:
     IPlatform& platform_;
     IRenderer& renderer_;
     StartupOptions startup_opts_{};
+    AsyncImageLoader img_loader_{};
 
     LauncherSettings settings_{};
     SavedSessionState session_{};
@@ -187,6 +207,7 @@ private:
     bool picnic_shots_loaded_ = false;
 
     AppOverlay overlay_ = AppOverlay::None;
+    AppOverlay prev_overlay_ = AppOverlay::None;
     bool focus_on_dock_ = false;
     int dock_index_ = 0;
 
@@ -218,14 +239,42 @@ private:
     Vec2 touch_start_pos_{};
     bool touch_tracking_ = false;
 
-    // Animated UI state
+    // 60 FPS Spring & Transition Animation State
     float anim_time_ = 0.0f;
-    float cursor_x_ = 0.0f;
-    float cursor_y_ = 0.0f;
-    float cursor_w_ = 0.0f;
-    float cursor_h_ = 0.0f;
+    float frame_dt_ = 1.0f / 60.0f;
+    Spring1D cursor_x_{};
+    Spring1D cursor_y_{};
+    Spring1D cursor_w_{};
+    Spring1D cursor_h_{};
     bool cursor_initialized_ = false;
     float scroll_offset_ = 0.0f;
+
+    // Per-tile spring scale + bounce impulse & grid page/folder transitions
+    int prev_selected_index_ = -1;
+    int prev_grid_page_ = 0;
+    Spring1D page_slide_x_{};
+    Spring1D folder_zoom_{};
+    float folder_alpha_ = 1.0f;
+    std::array<Spring1D, 72> tile_scales_{};
+
+    // Hero top-banner crossfade + title slide
+    std::string cur_hero_item_id_;
+    std::string prev_hero_path_;
+    bool prev_hero_is_folder_ = false;
+    Color prev_hero_color_ = Color::from_hex(0x4F8EF7);
+    std::string prev_hero_icon_ = "folder";
+    float hero_fade_ = 1.0f;
+    float hero_title_slide_ = 0.0f;
+
+    // Dock glide & icon spring bounce
+    Spring1D dock_hl_x_{};
+    bool dock_hl_init_ = false;
+    std::array<Spring1D, 6> dock_scales_{};
+
+    // Overlay entrance + menu row highlight glide
+    float overlay_anim_ = 1.0f;
+    Spring1D menu_hl_y_{};
+    bool menu_hl_init_ = false;
 
     // Low-res cached blur state
     bool blur_dirty_ = true;
@@ -251,6 +300,7 @@ private:
     struct ArtCacheEntry {
         TextureId tex = kInvalidTexture;
         int last_used_frame = 0;
+        float loaded_time = -10.0f;
     };
     std::unordered_map<std::string, TextureId> ui_cache_;
     std::unordered_map<std::string, TextureId> icon_cache_;

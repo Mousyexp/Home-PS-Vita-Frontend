@@ -71,8 +71,8 @@ inline ThemePalette resolve_palette(ThemeMode mode, int accent_index) {
             p.tile_border    = Color::from_rgba8(194, 206, 224, 155);
             p.shadow         = Color::from_rgba8(22, 34, 58, 36);
             p.badge_bg       = Color::from_rgba8(122, 134, 154, 56);
-            p.text_primary   = Color::from_hex(0x1E2532);
-            p.text_secondary = Color::from_hex(0x637086);
+            p.text_primary   = Color::from_hex(0x252D3D);
+            p.text_secondary = Color::from_hex(0x52617A);
             break;
         case ThemeMode::Oled:
             p.is_light       = false;
@@ -87,8 +87,8 @@ inline ThemePalette resolve_palette(ThemeMode mode, int accent_index) {
             p.tile_border    = Color::from_rgba8(255, 255, 255, 42);
             p.shadow         = Color::from_rgba8(0, 0, 0, 140);
             p.badge_bg       = Color::from_rgba8(255, 255, 255, 34);
-            p.text_primary   = Color::from_hex(0xF6F8FC);
-            p.text_secondary = Color::from_hex(0x9AA5BA);
+            p.text_primary   = Color::from_hex(0xFFFFFF);
+            p.text_secondary = Color::from_hex(0xA6B5CC);
             break;
         case ThemeMode::Dark:
         default:
@@ -104,8 +104,8 @@ inline ThemePalette resolve_palette(ThemeMode mode, int accent_index) {
             p.tile_border    = Color::from_rgba8(255, 255, 255, 52);
             p.shadow         = Color::from_rgba8(6, 10, 18, 96);
             p.badge_bg       = Color::from_rgba8(255, 255, 255, 36);
-            p.text_primary   = Color::from_hex(0xF4F7FC);
-            p.text_secondary = Color::from_hex(0x9EACC4);
+            p.text_primary   = Color::from_hex(0xF7FAFF);
+            p.text_secondary = Color::from_hex(0xA9B8CF);
             break;
     }
     return p;

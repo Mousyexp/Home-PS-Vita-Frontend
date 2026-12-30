@@ -35,10 +35,10 @@ bool DesktopPlatform::init() {
 
     // Optional SDL2 audio (silently skipped in headless Xvfb environments without audio device)
     SDL_AudioSpec want{}, have{};
-    want.freq = 44100;
+    want.freq = 48000;
     want.format = AUDIO_S16LSB;
     want.channels = 2;
-    want.samples = 1024;
+    want.samples = 512;
     audio_dev_ = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
     if (audio_dev_ != 0) {
         SDL_PauseAudioDevice(audio_dev_, 0);

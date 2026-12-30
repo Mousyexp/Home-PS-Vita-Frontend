@@ -212,16 +212,135 @@ def rasterize_vector(xml_path: Path, out_png: Path, size: int = 128, force_white
         tmp_svg.unlink(missing_ok=True)
 
 
-def convert_ogg_to_wav(ogg_path: Path, wav_path: Path):
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-loglevel", "error",
-            "-i", str(ogg_path),
-            "-ar", "44100", "-ac", "2", "-sample_fmt", "s16",
-            str(wav_path),
-        ],
-        check=True,
-    )
+def convert_ogg_to_wav(ogg_path: Path, wav_path: Path, gain_db: float = 0.0):
+    cmd = [
+        "ffmpeg", "-y", "-loglevel", "error",
+        "-i", str(ogg_path),
+    ]
+    if abs(gain_db) > 0.01:
+        cmd += ["-af", f"volume={gain_db:.1f}dB"]
+    cmd += [
+        "-ar", "48000", "-ac", "2", "-sample_fmt", "s16",
+        "-fflags", "+bitexact",
+        str(wav_path),
+    ]
+    subprocess.run(cmd, check=True)
+
+
+def generate_cocoon_cursor_textures(out_dir: Path):
+    """Generate crisp 256x256 SDF-antialiased Cocoon cursor textures matching ref_previews/cursor.png.
+    Pure white RGB with subtle vertical luminance gradient (bright top -> rich bottom) and smooth
+    Gaussian outer glow halo so tinting by any accent renders Cocoon's exact cursor in 1 GPU quad!
+    """
+    import math
+    from PIL import ImageFilter
+
+    N = 256
+    # Tile region sits inside [pad .. N-pad] so outer glow halo fits with zero clipping!
+    # When drawing around a tile rect `tile`, draw cursor texture at:
+    #   x = tile.x - tile.w * 0.18, y = tile.y - tile.h * 0.18, w = tile.w * 1.36, h = tile.h * 1.36
+    # -> inner tile spans 1 / 1.36 = 73.53% of N -> half-size = 94.1 px around center 128.
+    cx = cy = N * 0.5
+    half_tile = N * (0.5 / 1.36)  # ~94.12px (exact tile outer edge)
+    tile_rad = half_tile * 0.42   # matches tile.w * 0.21 corner radius!
+
+    def sd_rounded_box(px, py, bx, by, r):
+        qx = abs(px) - bx + r
+        qy = abs(py) - by + r
+        return math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - r
+
+    # 1. Outlined / Animated Cursor (thick lush glowing rounded ring hugging the tile!)
+    stroke_w = 10.5
+    ring_expand = 3.0  # center of ring sits slightly outside tile edge
+    bx = half_tile + ring_expand
+    by = half_tile + ring_expand
+    rr = tile_rad + ring_expand
+
+    ring_mask = Image.new("L", (N, N), 0)
+    glow_mask = Image.new("L", (N, N), 0)
+    rp = ring_mask.load()
+    gp = glow_mask.load()
+
+    for y in range(N):
+        dy = y + 0.5 - cy
+        for x in range(N):
+            dx = x + 0.5 - cx
+            d = abs(sd_rounded_box(dx, dy, bx, by, rr))
+            # Crisp AA ring alpha
+            a = max(0.0, min(1.0, (stroke_w * 0.5 + 0.8 - d) / 1.6))
+            if a > 0.0:
+                rp[x, y] = int(a * 255)
+            # Soft outer glow seed
+            ga = max(0.0, min(1.0, (stroke_w * 0.5 + 2.5 - d) / 3.0))
+            if ga > 0.0:
+                gp[x, y] = int(ga * 255)
+
+    glow_blur = glow_mask.filter(ImageFilter.GaussianBlur(radius=9.0))
+    out_outlined = Image.new("RGBA", (N, N), (255, 255, 255, 0))
+    op = out_outlined.load()
+    gbp = glow_blur.load()
+    for y in range(N):
+        # Subtle vertical luminance shading (brighter top -> richer bottom, matching cursor.png!)
+        vshade = 1.0 - 0.14 * (y / float(N - 1))
+        rgb = int(255 * vshade)
+        for x in range(N):
+            ra = rp[x, y] / 255.0
+            ga = (gbp[x, y] / 255.0) * 0.62
+            alpha = min(1.0, ra + ga * (1.0 - ra))
+            if alpha > 0.002:
+                # Top highlight slightly brighter white on the core ring
+                c = int(min(255, rgb + ra * 14 * (1.0 - y / float(N))))
+                op[x, y] = (c, c, c, int(alpha * 255))
+    out_outlined.save(out_dir / "cursor_outlined.png", "PNG", optimize=True)
+
+    # 2. Corner Arcs Cursor (4 smooth thick curved quarter-circle arcs with rounded pill caps!)
+    cmask = Image.new("L", (N, N), 0)
+    cglow = Image.new("L", (N, N), 0)
+    cp = cmask.load()
+    cgp = cglow.load()
+
+    # Gap half-width along straight edges so each corner arc spans ~28% of side length with pill caps!
+    gap_half = bx * 0.34
+    for y in range(N):
+        dy = y + 0.5 - cy
+        for x in range(N):
+            dx = x + 0.5 - cx
+            adx = abs(dx)
+            ady = abs(dy)
+            # Distance to the rounded box perimeter
+            d_ring = abs(sd_rounded_box(dx, dy, bx, by, rr))
+            # Distance to the 4 corner regions (outside central cross gap)
+            if adx >= gap_half and ady >= gap_half:
+                d = d_ring
+            else:
+                # Round pill caps at the 8 arc endpoints!
+                # Endpoints are at (±gap_half, ±by) and (±bx, ±gap_half)
+                d_cap1 = math.hypot(adx - gap_half, ady - by)
+                d_cap2 = math.hypot(adx - bx, ady - gap_half)
+                d = min(d_cap1, d_cap2)
+
+            a = max(0.0, min(1.0, (stroke_w * 0.52 + 0.8 - d) / 1.6))
+            if a > 0.0:
+                cp[x, y] = int(a * 255)
+            ga = max(0.0, min(1.0, (stroke_w * 0.52 + 2.5 - d) / 3.0))
+            if ga > 0.0:
+                cgp[x, y] = int(ga * 255)
+
+    cglow_blur = cglow.filter(ImageFilter.GaussianBlur(radius=9.0))
+    out_corners = Image.new("RGBA", (N, N), (255, 255, 255, 0))
+    cop = out_corners.load()
+    cgbp = cglow_blur.load()
+    for y in range(N):
+        vshade = 1.0 - 0.14 * (y / float(N - 1))
+        rgb = int(255 * vshade)
+        for x in range(N):
+            ra = cp[x, y] / 255.0
+            ga = (cgbp[x, y] / 255.0) * 0.62
+            alpha = min(1.0, ra + ga * (1.0 - ra))
+            if alpha > 0.002:
+                c = int(min(255, rgb + ra * 14 * (1.0 - y / float(N))))
+                cop[x, y] = (c, c, c, int(alpha * 255))
+    out_corners.save(out_dir / "cursor_corners.png", "PNG", optimize=True)
 
 
 def pick_largest(apk_dir: Path, candidates: list[str]) -> Path:
@@ -252,31 +371,41 @@ def main():
     (ASSETS / "fonts" / "ui_bold.ttf").write_bytes(bold_font.read_bytes())
     print(f"[Fonts] Extracted Nunito Semibold ({reg_font.name}) & ExtraBold ({bold_font.name})")
 
-    # 2. Real Cocoon Audio SFX (OGG -> 44.1kHz stereo 16-bit PCM WAV)
+    # 2. Real Cocoon Audio SFX (OGG -> native PS Vita 48kHz stereo 16-bit PCM WAV)
     sfx_map = {
-        "navigate":      "sfx_navigate",
-        "select":        "sfx_select",
-        "back":          "sfx_back",
-        "folder_open":   "sfx_folder_open",
-        "launch":        "sfx_game_launch",
-        "zoom_in":       "sfx_grid_zoom_in",
-        "zoom_out":      "sfx_grid_zoom_out",
-        "toggle":        "sfx_toggle_on",
-        "toggle_off":    "sfx_toggle_off",
-        "context_menu":  "sfx_context_menu",
-        "favorite":      "sfx_favorite",
-        "hero_info_on":  "sfx_hero_info_on",
-        "hero_info_off": "sfx_hero_info_off",
-        "hero_info_tab": "sfx_hero_info_change_tab",
-        "page_change":   "sfx_page_change",
-        "pickup":        "sfx_reorder_pickup",
-        "place":         "sfx_reorder_place",
+        "navigate":         ("sfx_navigate",             4.5),  # crisp cursor tick (gentle +4.5dB from -14.2dB)
+        "pop":              ("sfx_pop",                  0.0),
+        "select":           ("sfx_select",               0.0),
+        "back":             ("sfx_back",                 0.0),
+        "folder_open":      ("sfx_folder_open",          0.0),
+        "launch":           ("sfx_game_launch",          0.0),
+        "zoom_in":          ("sfx_grid_zoom_in",         0.0),
+        "zoom_out":         ("sfx_grid_zoom_out",        0.0),
+        "toggle":           ("sfx_toggle_on",            0.0),
+        "toggle_off":       ("sfx_toggle_off",           0.0),
+        "context_menu":     ("sfx_context_menu",         0.0),
+        "start_modal_open": ("sfx_start_modal_open",     1.5),
+        "status_open":      ("sfx_status_open",          0.0),
+        "status_close":     ("sfx_status_close",         0.0),
+        "open_edit":        ("sfx_open_edit",            0.0),
+        "favorite":         ("sfx_favorite",             0.0),
+        "hero_info_on":     ("sfx_hero_info_on",         0.0),
+        "hero_info_off":    ("sfx_hero_info_off",        0.0),
+        "hero_info_tab":    ("sfx_hero_info_change_tab", 3.0),
+        "page_change":      ("sfx_page_change",          0.0),
+        "pickup":           ("sfx_reorder_pickup",       0.0),
+        "place":            ("sfx_reorder_place",        0.0),
+        "slider_up":        ("sfx_slider_increase",      0.0),
+        "slider_down":      ("sfx_slider_decrease",      0.0),
     }
-    for dst_name, raw_key in sfx_map.items():
+    for dst_name, (raw_key, gain_db) in sfx_map.items():
         if raw_key in res["raw"]:
             src = apk_dir / res["raw"][raw_key][0]
-            convert_ogg_to_wav(src, ASSETS / "audio" / "sfx" / f"{dst_name}.wav")
-    print(f"[Audio] Extracted & converted {len(sfx_map)} real Cocoon SFX clips to 44.1kHz stereo WAV")
+            convert_ogg_to_wav(src, ASSETS / "audio" / "sfx" / f"{dst_name}.wav", gain_db=gain_db)
+    print(f"[Audio] Extracted & converted {len(sfx_map)} real Cocoon SFX clips to 48kHz stereo WAV")
+
+    generate_cocoon_cursor_textures(ASSETS / "ui")
+    print("[UI] Generated 256x256 SDF Cocoon cursor textures (cursor_outlined.png & cursor_corners.png)")
 
     # 3. Real Cocoon VectorDrawable UI & Platform Icons -> 128x128 white PNGs
     icon_map = {
