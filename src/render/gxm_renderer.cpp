@@ -67,14 +67,16 @@ GxmRenderer::~GxmRenderer() { shutdown(); }
 
 bool GxmRenderer::init(const std::string& asset_root) {
     if (initialized_) return true;
-    vita2d_init_advanced(3 * 1024 * 1024);
+    vita2d_init_advanced(8 * 1024 * 1024);
     vita2d_set_vblank_wait(1);
     initialized_ = true;
 
     if (init_blur_gxp(asset_root)) {
         init_glass_gxp(asset_root);
     }
-    fonts_.init(asset_root + "/fonts/ui_regular.ttf", asset_root + "/fonts/ui_bold.ttf");
+    if (fonts_.init(asset_root + "/fonts/ui_regular.ttf", asset_root + "/fonts/ui_bold.ttf")) {
+        fonts_.prebake_all(*this);
+    }
     return true;
 }
 
@@ -306,16 +308,23 @@ void GxmRenderer::drain_deferred_frees(bool force_all) {
 
 TextureId GxmRenderer::create_texture_rgba(int width, int height, const uint8_t* rgba_pixels) {
     if (width <= 0 || height <= 0 || !rgba_pixels) return kInvalidTexture;
-    // Large textures (>=256 KiB) in CDRAM, small icons/glyphs in uncached user RAM.
+    // Prefer USER_RW_UNCACHE to avoid PS Vita CDRAM 256KiB alignment fragmentation/exhaustion;
+    // only place large 960x544 backdrops (>1 MiB) in CDRAM with automatic USER_RW_UNCACHE fallback.
     const size_t approx_bytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+    const bool try_cdram = (approx_bytes >= (1024u * 1024u));
     vita2d_texture_set_alloc_memblock_type(
-        approx_bytes >= (256u * 1024u)
-            ? SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW
-            : SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE);
+        try_cdram ? SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW
+                  : SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE);
 
     vita2d_texture* tex = vita2d_create_empty_texture_format(
         static_cast<unsigned int>(width), static_cast<unsigned int>(height),
         SCE_GXM_TEXTURE_FORMAT_A8B8G8R8);
+    if (!tex && try_cdram) {
+        vita2d_texture_set_alloc_memblock_type(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE);
+        tex = vita2d_create_empty_texture_format(
+            static_cast<unsigned int>(width), static_cast<unsigned int>(height),
+            SCE_GXM_TEXTURE_FORMAT_A8B8G8R8);
+    }
     if (!tex) return kInvalidTexture;
 
     vita2d_texture_set_filters(tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
@@ -341,7 +350,7 @@ TextureId GxmRenderer::load_texture_png(const std::string& path) {
 void GxmRenderer::destroy_texture(TextureId id) {
     auto it = textures_.find(id);
     if (it == textures_.end()) return;
-    pending_frees_.push_back(PendingFree{it->second, 4});
+    pending_frees_.push_back(PendingFree{it->second, 6});
     textures_.erase(it);
 }
 
@@ -456,7 +465,7 @@ void GxmRenderer::draw_rect_outline(Rect r, Color color, float thickness, float 
     const float cx[4] = {r.x + rad, r.x + r.w - rad, r.x + r.w - rad, r.x + rad};
     const float cy[4] = {r.y + rad, r.y + rad, r.y + r.h - rad, r.y + r.h - rad};
     const float a0[4] = {3.14159265f, 4.71238898f, 0.0f, 1.57079633f};
-    constexpr int kSteps = 8;
+    constexpr int kSteps = 3;
     for (int corner = 0; corner < 4; ++corner) {
         for (int s = 0; s <= kSteps; ++s) {
             float ang = a0[corner] + (1.57079633f * static_cast<float>(s) / kSteps);

@@ -572,7 +572,51 @@ int main() {
     CHECK(plib.games[0].adrenaline_cpu == 6);
     CHECK(plib.games[0].adrenaline_high_mem == 1);
 
+    // 20. Atomic library_cache.tsv save/load round-trip (instant second boot on PS Vita)
+    {
+        LibraryData src_lib;
+        src_lib.using_mock_data = false;
+        GameItem v1;
+        v1.id = "PCSE00120";
+        v1.title = "Persona 4 Golden";
+        v1.subtitle = "PS Vita v1.00";
+        v1.description = "Installed PS Vita title (PCSE00120)";
+        v1.platform = PlatformKind::PsVita;
+        v1.backend = LaunchBackend::VitaApp;
+        v1.title_id = "PCSE00120";
+        v1.cover_path = "ur0:appmeta/PCSE00120/icon0.png";
+        v1.hero_path = "ur0:appmeta/PCSE00120/livearea/contents/bg.png";
+        v1.accent_color = Color::from_hex(0x4F8EF7);
+
+        GameItem g2;
+        g2.id = "ROM:gba:Advance Wars";
+        g2.title = "Advance Wars";
+        g2.subtitle = "GBA | USA";
+        g2.description = "ROM in ux0:roms/gba";
+        g2.platform = PlatformKind::Gba;
+        g2.backend = LaunchBackend::RetroArch;
+        g2.title_id = "RETROVITA";
+        g2.rom_path = "ux0:roms/gba/Advance Wars (USA).gba";
+        g2.core_name = "gpsp_libretro";
+        g2.cover_path = "ux0:data/RetroFlow/COVERS/GBA/Advance Wars.png";
+        g2.hero_path = "app0:assets/placeholders/hero_gba_violet.png";
+        g2.accent_color = Color::from_hex(0x9C6CFF);
+
+        src_lib.games = {v1, g2};
+        CHECK(save_library_cache(tmp_dir, src_lib));
+
+        LibraryData dst_lib;
+        CHECK(load_library_cache(tmp_dir, "assets", dst_lib));
+        CHECK(!dst_lib.using_mock_data);
+        CHECK(dst_lib.games.size() == 2);
+        CHECK(dst_lib.games[0].id == "PCSE00120");
+        CHECK(dst_lib.games[0].cover_path == "ur0:appmeta/PCSE00120/icon0.png");
+        CHECK(dst_lib.games[1].rom_path == "ux0:roms/gba/Advance Wars (USA).gba");
+        CHECK(dst_lib.games[1].core_name == "gpsp_libretro");
+        CHECK(dst_lib.folders.size() == 2);  // PS Vita + GBA smart folders rebuilt!
+    }
+
     std::filesystem::remove_all(tmp_dir);
-    std::printf("ALL 19 COCOON CORE UNIT TEST SUITES PASSED!\n");
+    std::printf("ALL 20 COCOON CORE UNIT TEST SUITES PASSED!\n");
     return 0;
 }

@@ -36,6 +36,7 @@ public:
     bool init(const std::string& regular_ttf, const std::string& bold_ttf);
     void shutdown(IRenderer& renderer);
 
+    void prebake_all(IRenderer& renderer);
     const FontAtlasPage* get_page(IRenderer& renderer, int pixel_size, bool bold);
     float measure(IRenderer& renderer, std::string_view text, float size_px, bool bold);
 

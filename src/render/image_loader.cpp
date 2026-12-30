@@ -1,6 +1,7 @@
 #include "render/image_loader.hpp"
 
 #include <png.h>
+#include <algorithm>
 #include <cstdio>
 #include <vector>
 
@@ -39,6 +40,11 @@ bool load_png_rgba(const std::string& path, ImageRGBA& out) {
 
     int w = static_cast<int>(png_get_image_width(png, info));
     int h = static_cast<int>(png_get_image_height(png, info));
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+        png_destroy_read_struct(&png, &info, nullptr);
+        std::fclose(fp);
+        return false;
+    }
     png_byte color_type = png_get_color_type(png, info);
     png_byte bit_depth = png_get_bit_depth(png, info);
 
@@ -55,18 +61,45 @@ bool load_png_rgba(const std::string& path, ImageRGBA& out) {
     }
     png_read_update_info(png, info);
 
-    out.width = w;
-    out.height = h;
-    out.pixels.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
-
+    std::vector<uint8_t> raw(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
     std::vector<png_bytep> rows(static_cast<size_t>(h));
     for (int y = 0; y < h; ++y) {
-        rows[static_cast<size_t>(y)] = out.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4;
+        rows[static_cast<size_t>(y)] = raw.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4;
     }
     png_read_image(png, rows.data());
 
     png_destroy_read_struct(&png, &info, nullptr);
     std::fclose(fp);
+
+    // Downsample oversized textures (>1024px) so huge RetroFlow/HD covers never exhaust PS Vita CDRAM
+    while (w > 1024 || h > 1024) {
+        int nw = std::max(1, w / 2);
+        int nh = std::max(1, h / 2);
+        std::vector<uint8_t> small(static_cast<size_t>(nw) * static_cast<size_t>(nh) * 4);
+        for (int y = 0; y < nh; ++y) {
+            for (int x = 0; x < nw; ++x) {
+                int sx = x * 2;
+                int sy = y * 2;
+                int sx1 = std::min(w - 1, sx + 1);
+                int sy1 = std::min(h - 1, sy + 1);
+                const uint8_t* p00 = &raw[(static_cast<size_t>(sy) * w + sx) * 4];
+                const uint8_t* p10 = &raw[(static_cast<size_t>(sy) * w + sx1) * 4];
+                const uint8_t* p01 = &raw[(static_cast<size_t>(sy1) * w + sx) * 4];
+                const uint8_t* p11 = &raw[(static_cast<size_t>(sy1) * w + sx1) * 4];
+                uint8_t* dst = &small[(static_cast<size_t>(y) * nw + x) * 4];
+                for (int c = 0; c < 4; ++c) {
+                    dst[c] = static_cast<uint8_t>((int(p00[c]) + int(p10[c]) + int(p01[c]) + int(p11[c])) >> 2);
+                }
+            }
+        }
+        raw.swap(small);
+        w = nw;
+        h = nh;
+    }
+
+    out.width = w;
+    out.height = h;
+    out.pixels = std::move(raw);
     return true;
 }
 

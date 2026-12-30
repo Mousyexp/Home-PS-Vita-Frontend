@@ -36,10 +36,26 @@ void FontAtlasManager::shutdown(IRenderer& renderer) {
     }
 }
 
+namespace {
+int snap_font_bucket(int pixel_size) {
+    if (pixel_size <= 15) return 14;
+    if (pixel_size <= 20) return 18;
+    if (pixel_size <= 27) return 24;
+    return 32;
+}
+}  // namespace
+
+void FontAtlasManager::prebake_all(IRenderer& renderer) {
+    static constexpr int kBuckets[4] = {14, 18, 24, 32};
+    for (int sz : kBuckets) {
+        get_page(renderer, sz, false);
+        get_page(renderer, sz, true);
+    }
+}
+
 const FontAtlasPage* FontAtlasManager::get_page(IRenderer& renderer, int pixel_size, bool bold) {
     if (!face_reg_) return nullptr;
-    // Bucket to nearest 2px to keep atlas count small and VRAM low on PS Vita.
-    int bucket = std::clamp(((pixel_size + 1) / 2) * 2, 12, 48);
+    int bucket = snap_font_bucket(pixel_size);
     uint32_t key = (static_cast<uint32_t>(bucket) << 1) | (bold ? 1u : 0u);
     auto it = pages_.find(key);
     if (it != pages_.end()) return &it->second;

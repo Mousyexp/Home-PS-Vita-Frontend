@@ -224,8 +224,8 @@ inline const char* platform_icon_name(PlatformKind p) {
         case PlatformKind::Snes:      return "snes";
         case PlatformKind::Nes:       return "nes";
         case PlatformKind::N64:       return "n64";
-        case PlatformKind::GbGbc:     return "gba";
-        case PlatformKind::Genesis:   return "gamepad";
+        case PlatformKind::GbGbc:     return "gbc";
+        case PlatformKind::Genesis:   return "genesis";
         case PlatformKind::Nds:       return "nds";
         case PlatformKind::N3ds:      return "n3ds";
         case PlatformKind::Dreamcast: return "dreamcast";

@@ -22,8 +22,13 @@ struct LibraryData {
 // Build a rich fake library for Vita3K & Desktop testing (simulated launch/return).
 LibraryData build_mock_library(const std::string& asset_root);
 
-// On PS Vita, scans Vita apps (ux0/ur0/gro0), PSP/PS1 (pspemu with ISO/PBP art cache),
-// and RetroArch playlists. Falls back to mock library if force_mock is true or no titles exist yet.
+// On PS Vita, scans Vita apps (ux0/ur0/gro0 + ur0:appmeta unencrypted icons),
+// PSP/PS1 (pspemu with ISO/PBP art cache), RetroFlow ROM folders, and RetroArch playlists.
+// Falls back to mock library if force_mock is true or no titles exist yet.
 LibraryData scan_library(const std::string& asset_root, const std::string& data_root, bool force_mock);
+
+// Atomic disk cache (<data_root>/library_cache.tsv) so subsequent boots & game returns load in <100ms.
+bool save_library_cache(const std::string& data_root, const LibraryData& lib);
+bool load_library_cache(const std::string& data_root, const std::string& asset_root, LibraryData& out_lib);
 
 }  // namespace cocoon

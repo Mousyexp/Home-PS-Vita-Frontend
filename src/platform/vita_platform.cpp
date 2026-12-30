@@ -55,15 +55,29 @@ void write_small_file(const std::string& path, const std::string& text) {
 }
 
 bool load_wav_pcm_44100_stereo(const std::string& path, std::vector<int16_t>& out_pcm) {
-    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+    std::ifstream ifs(path, std::ios::binary);
     if (!ifs) return false;
-    auto sz = ifs.tellg();
-    if (sz <= 44) return false;
-    ifs.seekg(44, std::ios::beg);
-    size_t bytes = static_cast<size_t>(sz) - 44;
-    out_pcm.resize(bytes / sizeof(int16_t));
-    return static_cast<bool>(ifs.read(reinterpret_cast<char*>(out_pcm.data()),
-                                      static_cast<std::streamsize>(bytes)));
+    char riff[12]{};
+    if (!ifs.read(riff, 12)) return false;
+    if (std::memcmp(riff, "RIFF", 4) != 0 || std::memcmp(riff + 8, "WAVE", 4) != 0) return false;
+
+    while (ifs) {
+        char hdr[8]{};
+        if (!ifs.read(hdr, 8)) return false;
+        uint32_t chunk_sz = static_cast<uint8_t>(hdr[4]) |
+                            (static_cast<uint32_t>(static_cast<uint8_t>(hdr[5])) << 8) |
+                            (static_cast<uint32_t>(static_cast<uint8_t>(hdr[6])) << 16) |
+                            (static_cast<uint32_t>(static_cast<uint8_t>(hdr[7])) << 24);
+        if (std::memcmp(hdr, "data", 4) == 0) {
+            if (chunk_sz < 4) return false;
+            out_pcm.resize(chunk_sz / sizeof(int16_t));
+            return static_cast<bool>(ifs.read(reinterpret_cast<char*>(out_pcm.data()),
+                                              static_cast<std::streamsize>(out_pcm.size() * sizeof(int16_t))));
+        }
+        std::streamoff skip = static_cast<std::streamoff>(chunk_sz) + (chunk_sz & 1u);
+        ifs.seekg(skip, std::ios::cur);
+    }
+    return false;
 }
 
 }  // namespace
@@ -404,12 +418,12 @@ void VitaPlatform::play_sfx(const std::string& sfx_name) {
         if (!load_wav_pcm_44100_stereo(asset_root() + "/audio/sfx/" + sfx_name + ".wav", pcm)) {
             return;
         }
-        // Cap individual UI clip at ~0.35s stereo so rapid navigation stays snappy
-        if (pcm.size() > 16384 * 2) pcm.resize(16384 * 2);
+        // Cap individual UI clip at ~1.0s stereo (44.1 kHz) so real Cocoon chimes play cleanly
+        if (pcm.size() > 44100 * 2) pcm.resize(44100 * 2);
         it = sfx_pcm_.emplace(sfx_name, std::move(pcm)).first;
     }
     if (!it->second.empty() && audio_mutex_ >= 0 && audio_sema_ >= 0) {
-        if (sceKernelLockMutex(audio_mutex_, 1, nullptr) >= 0) {
+        if (sceKernelTryLockMutex(audio_mutex_, 1) >= 0) {
             pending_sfx_pcm_ = it->second;
             sceKernelUnlockMutex(audio_mutex_, 1);
             sceKernelSignalSema(audio_sema_, 1);

@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -15,6 +17,7 @@
 
 #ifdef __vita__
 #include <psp2/io/dirent.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #endif
 
@@ -74,11 +77,11 @@ void rebuild_smart_folders(LibraryData& lib, const std::string& asset_root) {
         {"smart_psp",       "PSP",       PlatformKind::Psp,       Color::from_hex(0x6E85D8), "psp",       "psp_slate"},
         {"smart_ps1",       "PS1",       PlatformKind::Ps1,       Color::from_hex(0xFF9642), "ps1",       "ps1_amber"},
         {"smart_gba",       "GBA",       PlatformKind::Gba,       Color::from_hex(0x9C6CFF), "gba",       "gba_violet"},
-        {"smart_gbgbc",     "GB/GBC",    PlatformKind::GbGbc,     Color::from_hex(0x36D99C), "gba",       "nes_mint"},
+        {"smart_gbgbc",     "GB/GBC",    PlatformKind::GbGbc,     Color::from_hex(0x36D99C), "gbc",       "nes_mint"},
         {"smart_snes",      "SNES",      PlatformKind::Snes,      Color::from_hex(0xEE64B4), "snes",      "snes_coral"},
         {"smart_nes",       "NES",       PlatformKind::Nes,       Color::from_hex(0xFF6A6A), "nes",       "snes_coral"},
         {"smart_n64",       "N64",       PlatformKind::N64,       Color::from_hex(0xF6B93B), "n64",       "n64_gold"},
-        {"smart_genesis",   "Genesis",   PlatformKind::Genesis,   Color::from_hex(0x4A88F5), "gamepad",   "vita_blue"},
+        {"smart_genesis",   "Genesis",   PlatformKind::Genesis,   Color::from_hex(0x4A88F5), "genesis",   "vita_blue"},
         {"smart_nds",       "NDS",       PlatformKind::Nds,       Color::from_hex(0x52B2FF), "nds",       "vita_blue"},
         {"smart_n3ds",      "3DS",       PlatformKind::N3ds,      Color::from_hex(0xFF5D78), "n3ds",      "snes_coral"},
         {"smart_dreamcast", "Dreamcast", PlatformKind::Dreamcast, Color::from_hex(0xFF8C42), "dreamcast", "ps1_amber"},
@@ -291,9 +294,29 @@ LibraryData scan_library(const std::string& asset_root, const std::string& data_
         return sceIoGetstat(p.c_str(), &st) >= 0;
     };
 
+    auto is_valid_png = [](const std::string& p) -> bool {
+        SceUID fd = sceIoOpen(p.c_str(), SCE_O_RDONLY, 0);
+        if (fd < 0) return false;
+        unsigned char sig[8]{};
+        int n = sceIoRead(fd, sig, 8);
+        sceIoClose(fd);
+        static constexpr unsigned char kPngSig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+        return n == 8 && std::memcmp(sig, kPngSig, 8) == 0;
+    };
+
+    auto pick_first_valid_png = [&](std::initializer_list<std::string> candidates) -> std::string {
+        for (const auto& c : candidates) {
+            if (!c.empty() && is_valid_png(c)) return c;
+        }
+        return {};
+    };
+
     std::unordered_set<std::string> seen_rom_paths;
+    std::unordered_set<std::string> seen_vita_tids;
 
     // 1. Scan installed PS Vita apps / homebrew / cartridges across ux0:app, ur0:app, gro0:app
+    // IMPORTANT: Retail/PSN/NoNpDrm games encrypt ux0:app/<TID>/sce_sys/icon0.png via PFS!
+    // Unencrypted icon0.png, pic0.png, and livearea/contents/bg.png live in ur0:appmeta/<TID>/!
     const char* app_roots[] = {"ux0:app", "ur0:app", "gro0:app"};
     for (const char* root : app_roots) {
         SceUID dfd = sceIoDopen(root);
@@ -303,10 +326,17 @@ LibraryData scan_library(const std::string& asset_root, const std::string& data_
             if (ent.d_name[0] == '.') continue;
             std::string tid = ent.d_name;
             if (tid.size() != 9 || tid == config::kTitleId) continue;
+            if (seen_vita_tids.count(tid) > 0) continue;
 
             std::string app_dir = std::string(root) + "/" + tid;
+            std::string meta_dir = "ur0:appmeta/" + tid;
+
             SfoInfo sfo;
-            if (!parse_sfo_file(app_dir + "/sce_sys/param.sfo", sfo)) continue;
+            if (!parse_sfo_file(app_dir + "/sce_sys/param.sfo", sfo) &&
+                !parse_sfo_file(meta_dir + "/param.sfo", sfo)) {
+                continue;
+            }
+            seen_vita_tids.insert(tid);
 
             GameItem g;
             g.id = tid;
@@ -323,17 +353,32 @@ LibraryData scan_library(const std::string& asset_root, const std::string& data_
             g.description = "Installed PS Vita title (" + tid + ")";
             g.accent_color = retail ? Color::from_hex(0x4F8EF7) : Color::from_hex(0x4EC9A2);
 
-            std::string icon0 = app_dir + "/sce_sys/icon0.png";
-            std::string bg0 = app_dir + "/sce_sys/livearea/contents/bg.png";
             std::string custom_cov = find_matching_art(
                 {data_root + "/covers/vita", data_root + "/covers",
                  scan_cfg.scan_retroflow_dirs ? (retail ? "ux0:data/RetroFlow/COVERS/PS Vita" : "ux0:data/RetroFlow/COVERS/Homebrew") : ""},
                 g.title, g.title, tid);
-            g.cover_path = !custom_cov.empty() ? custom_cov
-                : (file_exists(icon0) ? icon0
-                : (asset_root + (retail ? "/placeholders/cover_vita_blue.png" : "/placeholders/cover_nes_mint.png")));
-            g.hero_path = file_exists(bg0)
-                ? bg0
+            std::string custom_bg = find_matching_art(
+                {data_root + "/heroes/vita", data_root + "/heroes",
+                 scan_cfg.scan_retroflow_dirs ? (retail ? "ux0:data/RetroFlow/BACKGROUNDS/PS Vita" : "ux0:data/RetroFlow/BACKGROUNDS/Homebrew") : ""},
+                g.title, g.title, tid);
+
+            std::string resolved_icon = pick_first_valid_png({
+                custom_cov,
+                meta_dir + "/icon0.png",
+                app_dir + "/sce_sys/icon0.png",
+            });
+            std::string resolved_hero = pick_first_valid_png({
+                custom_bg,
+                meta_dir + "/livearea/contents/bg.png",
+                meta_dir + "/pic0.png",
+                app_dir + "/sce_sys/livearea/contents/bg.png",
+                app_dir + "/sce_sys/pic0.png",
+                resolved_icon,
+            });
+
+            g.cover_path = !resolved_icon.empty() ? resolved_icon
+                : (asset_root + (retail ? "/placeholders/cover_vita_blue.png" : "/placeholders/cover_nes_mint.png"));
+            g.hero_path = !resolved_hero.empty() ? resolved_hero
                 : (asset_root + (retail ? "/placeholders/hero_vita_blue.png" : "/placeholders/hero_nes_mint.png"));
             lib.games.push_back(std::move(g));
         }
@@ -358,7 +403,12 @@ LibraryData scan_library(const std::string& asset_root, const std::string& data_
                 std::string full_path = iso_dir + "/" + name;
                 CleanedRomName cleaned = clean_rom_filename(name);
                 ExtractedPspMedia media{};
-                if (is_iso) {
+                std::string cached_ico = psp_cache + "/" + cleaned.stem_no_ext + "_icon0.png";
+                std::string cached_pic = psp_cache + "/" + cleaned.stem_no_ext + "_pic1.png";
+                if (is_valid_png(cached_ico)) {
+                    media.icon0_path = cached_ico;
+                    if (is_valid_png(cached_pic)) media.pic1_path = cached_pic;
+                } else if (is_iso) {
                     extract_iso_psp_media(full_path, psp_cache, cleaned.stem_no_ext, media);
                 }
 
@@ -410,7 +460,15 @@ LibraryData scan_library(const std::string& asset_root, const std::string& data_
                 if (!file_exists(pbp)) continue;
 
                 ExtractedPspMedia media{};
-                extract_pbp_media(pbp, psp_cache, "pbp_" + folder, media);
+                std::string cached_ico = psp_cache + "/pbp_" + folder + "_icon0.png";
+                std::string cached_pic = psp_cache + "/pbp_" + folder + "_pic1.png";
+                if (is_valid_png(cached_ico)) {
+                    parse_pbp_sfo(pbp, media.sfo);
+                    media.icon0_path = cached_ico;
+                    if (is_valid_png(cached_pic)) media.pic1_path = cached_pic;
+                } else {
+                    extract_pbp_media(pbp, psp_cache, "pbp_" + folder, media);
+                }
                 bool is_ps1 = (media.sfo.category == "ME");
                 std::string tid = !media.sfo.title_id.empty() ? media.sfo.title_id : "PSPEMUCFW";
                 std::string title = !media.sfo.title.empty() ? media.sfo.title : folder;
@@ -580,6 +638,131 @@ LibraryData scan_library(const std::string& asset_root, const std::string& data_
     rebuild_smart_folders(lib, asset_root);
     return lib;
 #endif
+}
+
+namespace {
+
+std::string sanitize_tsv_field(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (c == '\t' || c == '\r' || c == '\n') out.push_back(' ');
+        else out.push_back(c);
+    }
+    return out;
+}
+
+std::vector<std::string> split_tsv_line(const std::string& line) {
+    std::vector<std::string> cols;
+    size_t start = 0;
+    while (true) {
+        size_t pos = line.find('\t', start);
+        if (pos == std::string::npos) {
+            cols.push_back(line.substr(start));
+            break;
+        }
+        cols.push_back(line.substr(start, pos - start));
+        start = pos + 1;
+    }
+    return cols;
+}
+
+uint32_t color_to_rgb_hex(Color c) {
+    uint32_t r = static_cast<uint32_t>(std::clamp(c.r, 0.0f, 1.0f) * 255.0f + 0.5f);
+    uint32_t g = static_cast<uint32_t>(std::clamp(c.g, 0.0f, 1.0f) * 255.0f + 0.5f);
+    uint32_t b = static_cast<uint32_t>(std::clamp(c.b, 0.0f, 1.0f) * 255.0f + 0.5f);
+    return (r << 16) | (g << 8) | b;
+}
+
+}  // namespace
+
+bool save_library_cache(const std::string& data_root, const LibraryData& lib) {
+    if (lib.using_mock_data || lib.games.empty()) return false;
+    std::error_code ec;
+    fs::create_directories(data_root, ec);
+
+    const std::string final_path = data_root + "/library_cache.tsv";
+    const std::string tmp_path = final_path + ".tmp";
+
+    std::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
+    if (!ofs) return false;
+
+    ofs << "COCOON_LIB_CACHE_V1\n";
+    for (const auto& g : lib.games) {
+        if (g.is_folder) continue;
+        ofs << sanitize_tsv_field(g.id) << '\t'
+            << sanitize_tsv_field(g.title) << '\t'
+            << sanitize_tsv_field(g.subtitle) << '\t'
+            << sanitize_tsv_field(g.description) << '\t'
+            << static_cast<int>(g.platform) << '\t'
+            << static_cast<int>(g.backend) << '\t'
+            << sanitize_tsv_field(g.title_id) << '\t'
+            << sanitize_tsv_field(g.rom_path) << '\t'
+            << sanitize_tsv_field(g.core_name) << '\t'
+            << sanitize_tsv_field(g.cover_path) << '\t'
+            << sanitize_tsv_field(g.hero_path) << '\t'
+            << color_to_rgb_hex(g.accent_color) << '\n';
+    }
+    ofs.flush();
+    if (!ofs.good()) return false;
+    ofs.close();
+
+    fs::rename(tmp_path, final_path, ec);
+    if (ec) {
+        fs::remove(final_path, ec);
+        ec.clear();
+        fs::rename(tmp_path, final_path, ec);
+    }
+    return !ec;
+}
+
+bool load_library_cache(const std::string& data_root, const std::string& asset_root, LibraryData& out_lib) {
+    const std::string path = data_root + "/library_cache.tsv";
+    std::ifstream ifs(path);
+    if (!ifs) return false;
+
+    std::string header;
+    if (!std::getline(ifs, header)) return false;
+    if (!header.empty() && header.back() == '\r') header.pop_back();
+    if (header != "COCOON_LIB_CACHE_V1") return false;
+
+    LibraryData lib;
+    lib.using_mock_data = false;
+
+    std::string line;
+    while (std::getline(ifs, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        auto cols = split_tsv_line(line);
+        if (cols.size() < 12) continue;
+
+        GameItem g;
+        g.id = cols[0];
+        g.title = cols[1];
+        g.subtitle = cols[2];
+        g.description = cols[3];
+        try {
+            int pk = std::stoi(cols[4]);
+            int bk = std::stoi(cols[5]);
+            uint32_t hex = static_cast<uint32_t>(std::stoul(cols[11]));
+            g.platform = static_cast<PlatformKind>(pk);
+            g.backend = static_cast<LaunchBackend>(bk);
+            g.accent_color = Color::from_hex(hex);
+        } catch (...) {
+            continue;
+        }
+        g.title_id = cols[6];
+        g.rom_path = cols[7];
+        g.core_name = cols[8];
+        g.cover_path = cols[9];
+        g.hero_path = cols[10];
+        lib.games.push_back(std::move(g));
+    }
+
+    if (lib.games.empty()) return false;
+    rebuild_smart_folders(lib, asset_root);
+    out_lib = std::move(lib);
+    return true;
 }
 
 }  // namespace cocoon

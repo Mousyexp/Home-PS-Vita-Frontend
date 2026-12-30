@@ -17,6 +17,8 @@
 #include "theme/theme_loader.hpp"
 #include "ui/theme.hpp"
 
+#include <unordered_set>
+
 namespace cocoon {
 
 enum class AppOverlay {
@@ -69,8 +71,18 @@ private:
     const std::vector<GameItem>& current_items() const;
     std::vector<GameItem>& current_items_mut();
     const GameItem* selected_item() const;
+
+    void preload_core_assets();
+    void render_splash_frame(const std::string& status_msg);
+    void load_or_scan_library(bool force_rescan);
+    void ensure_picnic_shots_loaded();
+    void preload_initial_art();
+
+    TextureId load_texture_offscreen(const std::string& path);
+    void process_pending_textures(int max_per_frame);
     TextureId get_texture(const std::string& path);
     TextureId get_icon(const std::string& name);
+    TextureId get_ui_texture(const std::string& name);
 
     ThemePalette active_palette() const;
     void refresh_selected_trophies();
@@ -170,8 +182,9 @@ private:
     std::string cached_trophy_game_id_;
     TrophySetSummary cached_trophies_{};
 
-    // Cached screenshot paths for Picnic Pod
+    // Lazily scanned screenshot paths for Picnic Pod
     std::vector<std::pair<std::string, std::string>> picnic_shots_;
+    bool picnic_shots_loaded_ = false;
 
     AppOverlay overlay_ = AppOverlay::None;
     bool focus_on_dock_ = false;
@@ -233,13 +246,18 @@ private:
 
     int frame_count_ = 0;
     bool screenshot_taken_ = false;
+    bool in_frame_ = false;
 
     struct ArtCacheEntry {
         TextureId tex = kInvalidTexture;
         int last_used_frame = 0;
     };
+    std::unordered_map<std::string, TextureId> ui_cache_;
     std::unordered_map<std::string, TextureId> icon_cache_;
     std::unordered_map<std::string, ArtCacheEntry> art_cache_;
+    std::unordered_set<std::string> failed_tex_paths_;
+    std::vector<std::string> pending_tex_loads_;
+    std::unordered_set<std::string> pending_tex_set_;
 };
 
 }  // namespace cocoon

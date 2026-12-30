@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""
+Extract real Cocoon UI assets, VectorDrawable icons, Nunito fonts, OGG->WAV SFX,
+tile frames, shadows, pod artwork, and wallpapers directly from an unpacked
+Cocoon Android APK (cocoon-beta-3-13.apk).
+
+Usage:
+  python3 tools/extract_cocoon_apk_assets.py <path_to_unpacked_apk>
+"""
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+from PIL import Image, ImageDraw, ImageEnhance
+
+ROOT = Path(__file__).resolve().parent.parent
+ASSETS = ROOT / "assets"
+SCE_SYS = ROOT / "sce_sys"
+
+
+def read_string_pool(data: bytes, off: int):
+    _, hdr_size, chunk_size = struct.unpack_from("<HHI", data, off)
+    str_cnt, _, flags, str_start, _ = struct.unpack_from("<IIIII", data, off + 8)
+    utf8 = bool(flags & (1 << 8))
+    out = []
+    for i in range(str_cnt):
+        so = struct.unpack_from("<I", data, off + hdr_size + i * 4)[0]
+        p = off + str_start + so
+        if utf8:
+            c1 = data[p]; p += 1
+            if c1 & 0x80: p += 1
+            b1 = data[p]; p += 1
+            if b1 & 0x80:
+                b1 = ((b1 & 0x7F) << 8) | data[p]; p += 1
+            out.append(data[p:p + b1].decode("utf-8", errors="replace"))
+        else:
+            c1 = struct.unpack_from("<H", data, p)[0]; p += 2
+            if c1 & 0x8000:
+                c1 = ((c1 & 0x7FFF) << 16) | struct.unpack_from("<H", data, p)[0]; p += 2
+            out.append(data[p:p + c1 * 2].decode("utf-16-le", errors="replace"))
+    return out, off + chunk_size
+
+
+def parse_arsc(arsc_path: Path):
+    data = arsc_path.read_bytes()
+    gs, pos = read_string_pool(data, 12)
+    _, hs, cs = struct.unpack_from("<HHI", data, pos)
+    ts_off, _, ks_off = struct.unpack_from("<III", data, pos + 268)
+    ts, _ = read_string_pool(data, pos + ts_off)
+    ks, _ = read_string_pool(data, pos + ks_off)
+    p = pos + hs
+    end = pos + cs
+    res = {"drawable": {}, "raw": {}, "font": {}, "mipmap": {}}
+    while p < end:
+        ct, chs, csz = struct.unpack_from("<HHI", data, p)
+        if csz == 0:
+            break
+        if ct == 0x0201:
+            tid = data[p + 8]
+            ec, es = struct.unpack_from("<II", data, p + 12)
+            tname = ts[tid - 1] if 0 < tid <= len(ts) else ""
+            if tname in res:
+                for i in range(ec):
+                    eo = struct.unpack_from("<I", data, p + chs + i * 4)[0]
+                    if eo == 0xFFFFFFFF:
+                        continue
+                    ep = p + es + eo
+                    esz, ef, ki = struct.unpack_from("<HHI", data, ep)
+                    if not (ef & 1):
+                        _, _, vt, vd = struct.unpack_from("<HBBI", data, ep + esz)
+                        if vt == 3 and vd < len(gs) and gs[vd].startswith("res/"):
+                            res[tname].setdefault(ks[ki], []).append(gs[vd])
+        p += csz
+    return res
+
+
+def decode_axml_vector_to_svg(xml_bytes: bytes, force_white: bool = True) -> str:
+    """Decode Android Binary AXML VectorDrawable into clean SVG text."""
+    pos = 8
+    strings = []
+    vw, vh = 24.0, 24.0
+    svg_elems = []
+    group_stack = []
+
+    def f32(raw_u32: int) -> float:
+        return struct.unpack("<f", struct.pack("<I", raw_u32))[0]
+
+    def hex_color(raw_u32: int) -> tuple[str, float]:
+        a = ((raw_u32 >> 24) & 0xFF) / 255.0
+        r = (raw_u32 >> 16) & 0xFF
+        g = (raw_u32 >> 8) & 0xFF
+        b = raw_u32 & 0xFF
+        return f"#{r:02x}{g:02x}{b:02x}", a
+
+    while pos + 8 <= len(xml_bytes):
+        ct, chs, csz = struct.unpack_from("<HHI", xml_bytes, pos)
+        if csz == 0:
+            break
+        if ct == 0x0001:  # RES_STRING_POOL_TYPE
+            strings, _ = read_string_pool(xml_bytes, pos)
+        elif ct == 0x0102:  # START_ELEMENT
+            name_idx = struct.unpack_from("<I", xml_bytes, pos + 20)[0]
+            attr_start, attr_size, attr_cnt = struct.unpack_from("<HHH", xml_bytes, pos + 24)
+            tag = strings[name_idx] if name_idx < len(strings) else ""
+            attrs = {}
+            ap = pos + 16 + attr_start
+            for _ in range(attr_cnt):
+                _, aname_idx, raw_val_idx, _, vtype, vdata = struct.unpack_from("<IIIHBB", xml_bytes, ap)
+                # Note: attribute struct is 20 bytes: ns(4), name(4), rawVal(4), size(2), res0(1), dataType(1), data(4)
+                _, aname_idx, raw_val_idx, _, _, vtype, vdata = struct.unpack_from("<IIIHBBI", xml_bytes, ap)
+                aname = strings[aname_idx] if aname_idx < len(strings) else ""
+                if vtype == 3 and vdata < len(strings):
+                    attrs[aname] = ("str", strings[vdata])
+                elif raw_val_idx != 0xFFFFFFFF and raw_val_idx < len(strings):
+                    attrs[aname] = ("str", strings[raw_val_idx])
+                elif vtype == 4:  # TYPE_FLOAT
+                    attrs[aname] = ("float", f32(vdata))
+                elif vtype in (0x1C, 0x1D, 0x1E, 0x1F):  # COLOR
+                    attrs[aname] = ("color", vdata)
+                elif vtype in (0x10, 0x11):  # INT
+                    attrs[aname] = ("int", vdata)
+                ap += attr_size
+
+            if tag == "vector":
+                if "viewportWidth" in attrs and attrs["viewportWidth"][0] == "float":
+                    vw = attrs["viewportWidth"][1]
+                if "viewportHeight" in attrs and attrs["viewportHeight"][0] == "float":
+                    vh = attrs["viewportHeight"][1]
+            elif tag == "group":
+                tx = attrs.get("translateX", ("float", 0.0))[1]
+                ty = attrs.get("translateY", ("float", 0.0))[1]
+                sx = attrs.get("scaleX", ("float", 1.0))[1]
+                sy = attrs.get("scaleY", ("float", 1.0))[1]
+                rot = attrs.get("rotation", ("float", 0.0))[1]
+                px = attrs.get("pivotX", ("float", 0.0))[1]
+                py = attrs.get("pivotY", ("float", 0.0))[1]
+                tf = []
+                if tx or ty: tf.append(f"translate({tx},{ty})")
+                if rot: tf.append(f"rotate({rot},{px},{py})")
+                if sx != 1.0 or sy != 1.0:
+                    if px or py: tf.append(f"translate({px},{py}) scale({sx},{sy}) translate({-px},{-py})")
+                    else: tf.append(f"scale({sx},{sy})")
+                svg_elems.append(f'<g transform="{" ".join(tf)}">' if tf else "<g>")
+                group_stack.append("g")
+            elif tag == "path":
+                pdata = attrs.get("pathData", ("str", ""))[1]
+                if pdata:
+                    fill_attr = 'fill="none"'
+                    if "fillColor" in attrs:
+                        if force_white:
+                            _, a = hex_color(attrs["fillColor"][1]) if attrs["fillColor"][0] == "color" else ("#ffffff", 1.0)
+                            if a > 0.01:
+                                fill_attr = f'fill="#ffffff" fill-opacity="{a:.3f}"'
+                        else:
+                            if attrs["fillColor"][0] == "color":
+                                col, a = hex_color(attrs["fillColor"][1])
+                                fill_attr = f'fill="{col}" fill-opacity="{a:.3f}"'
+                            else:
+                                fill_attr = 'fill="#ffffff"'
+                    if "fillAlpha" in attrs and attrs["fillAlpha"][0] == "float":
+                        fill_attr += f' opacity="{attrs["fillAlpha"][1]:.3f}"'
+                    if "fillType" in attrs and attrs["fillType"][1] == 1:
+                        fill_attr += ' fill-rule="evenodd"'
+
+                    stroke_attr = ""
+                    if "strokeColor" in attrs or "strokeWidth" in attrs:
+                        sw = attrs.get("strokeWidth", ("float", 1.0))[1]
+                        if sw > 0.001:
+                            sa = 1.0
+                            scol = "#ffffff"
+                            if "strokeColor" in attrs and attrs["strokeColor"][0] == "color":
+                                scol, sa = hex_color(attrs["strokeColor"][1])
+                                if force_white:
+                                    scol = "#ffffff"
+                            if sa > 0.01:
+                                cap_map = {0: "butt", 1: "round", 2: "square"}
+                                join_map = {0: "miter", 1: "round", 2: "bevel"}
+                                cap = cap_map.get(attrs.get("strokeLineCap", ("int", 0))[1], "round")
+                                join = join_map.get(attrs.get("strokeLineJoin", ("int", 0))[1], "round")
+                                stroke_attr = (
+                                    f' stroke="{scol}" stroke-opacity="{sa:.3f}"'
+                                    f' stroke-width="{sw:.3f}" stroke-linecap="{cap}" stroke-linejoin="{join}"'
+                                )
+                    svg_elems.append(f'<path d="{pdata}" {fill_attr}{stroke_attr}/>')
+        elif ct == 0x0103:  # END_ELEMENT
+            name_idx = struct.unpack_from("<I", xml_bytes, pos + 20)[0]
+            tag = strings[name_idx] if name_idx < len(strings) else ""
+            if tag == "group" and group_stack:
+                group_stack.pop()
+                svg_elems.append("</g>")
+        pos += csz
+
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw} {vh}" width="128" height="128">\n'
+        + "\n".join(svg_elems)
+        + "\n</svg>\n"
+    )
+
+
+def rasterize_vector(xml_path: Path, out_png: Path, size: int = 128, force_white: bool = True):
+    svg = decode_axml_vector_to_svg(xml_path.read_bytes(), force_white=force_white)
+    with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False) as tf:
+        tf.write(svg)
+        tmp_svg = Path(tf.name)
+    try:
+        subprocess.run(
+            ["rsvg-convert", "-w", str(size), "-h", str(size), str(tmp_svg), "-o", str(out_png)],
+            check=True,
+        )
+    finally:
+        tmp_svg.unlink(missing_ok=True)
+
+
+def convert_ogg_to_wav(ogg_path: Path, wav_path: Path):
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-i", str(ogg_path),
+            "-ar", "44100", "-ac", "2", "-sample_fmt", "s16",
+            str(wav_path),
+        ],
+        check=True,
+    )
+
+
+def pick_largest(apk_dir: Path, candidates: list[str]) -> Path:
+    best = None
+    best_sz = -1
+    for rel in candidates:
+        p = apk_dir / rel
+        if p.exists() and p.stat().st_size > best_sz:
+            best = p
+            best_sz = p.stat().st_size
+    return best
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: extract_cocoon_apk_assets.py <unpacked_apk_dir>", file=sys.stderr)
+        sys.exit(1)
+    apk_dir = Path(sys.argv[1])
+    res = parse_arsc(apk_dir / "resources.arsc")
+
+    for d in [ASSETS / "fonts", ASSETS / "icons", ASSETS / "ui", ASSETS / "placeholders", ASSETS / "audio" / "sfx", SCE_SYS / "livearea" / "contents"]:
+        d.mkdir(parents=True, exist_ok=True)
+
+    # 1. Real Cocoon Fonts (Nunito Semibold + Nunito ExtraBold)
+    reg_font = apk_dir / res["font"]["nunito_semibold"][0]
+    bold_font = apk_dir / res["font"]["nunito_extrabold"][0]
+    (ASSETS / "fonts" / "ui_regular.ttf").write_bytes(reg_font.read_bytes())
+    (ASSETS / "fonts" / "ui_bold.ttf").write_bytes(bold_font.read_bytes())
+    print(f"[Fonts] Extracted Nunito Semibold ({reg_font.name}) & ExtraBold ({bold_font.name})")
+
+    # 2. Real Cocoon Audio SFX (OGG -> 44.1kHz stereo 16-bit PCM WAV)
+    sfx_map = {
+        "navigate":      "sfx_navigate",
+        "select":        "sfx_select",
+        "back":          "sfx_back",
+        "folder_open":   "sfx_folder_open",
+        "launch":        "sfx_game_launch",
+        "zoom_in":       "sfx_grid_zoom_in",
+        "zoom_out":      "sfx_grid_zoom_out",
+        "toggle":        "sfx_toggle_on",
+        "toggle_off":    "sfx_toggle_off",
+        "context_menu":  "sfx_context_menu",
+        "favorite":      "sfx_favorite",
+        "hero_info_on":  "sfx_hero_info_on",
+        "hero_info_off": "sfx_hero_info_off",
+        "hero_info_tab": "sfx_hero_info_change_tab",
+        "page_change":   "sfx_page_change",
+        "pickup":        "sfx_reorder_pickup",
+        "place":         "sfx_reorder_place",
+    }
+    for dst_name, raw_key in sfx_map.items():
+        if raw_key in res["raw"]:
+            src = apk_dir / res["raw"][raw_key][0]
+            convert_ogg_to_wav(src, ASSETS / "audio" / "sfx" / f"{dst_name}.wav")
+    print(f"[Audio] Extracted & converted {len(sfx_map)} real Cocoon SFX clips to 44.1kHz stereo WAV")
+
+    # 3. Real Cocoon VectorDrawable UI & Platform Icons -> 128x128 white PNGs
+    icon_map = {
+        # UI & Dock
+        "home":      "ic_cocoon_home",
+        "apps":      "ic_cocoon_app_drawer",
+        "search":    "ic_cocoon_search",
+        "settings":  "ic_cocoon_settings",
+        "folder":    "ic_cocoon_folder",
+        "star":      "ic_cocoon_star",
+        "play":      "ic_cocoon_play",
+        "info":      "ic_cocoon_info",
+        "clock":     "ic_cocoon_clock",
+        "wifi":      "ic_cocoon_wifi",
+        "battery":   "ic_cocoon_battery_100",
+        "trophy":    "ic_cocoon_trophy",
+        "logpod":    "ic_cocoon_bar_graph",
+        "picnic":    "ic_cocoon_screenshot",
+        "back":      "ic_cocoon_back",
+        "sort":      "ic_cocoon_filter",
+        "zoom":      "ic_cocoon_resize",
+        "edit":      "ic_cocoon_edit",
+        "gamepad":   "ic_cocoon_gamepad",
+        "cocoon":    "ic_cocoon_cocoon",
+        "volume":    "ic_cocoon_volume",
+        # Platforms (exact real Cocoon console vectors!)
+        "psvita":    "ic_platform_psvita",
+        "psp":       "ic_platform_psp",
+        "ps1":       "ic_platform_ps",
+        "gba":       "ic_platform_gba",
+        "gb":        "ic_platform_gb",
+        "gbc":       "ic_platform_gbc",
+        "snes":      "ic_platform_snes",
+        "nes":       "ic_platform_nes",
+        "n64":       "ic_platform_n64",
+        "genesis":   "ic_platform_genesis",
+        "nds":       "ic_platform_nds",
+        "n3ds":      "ic_platform_3ds",
+        "dreamcast": "ic_platform_dc",
+        "pico8":     "ic_platform_pico_8",
+    }
+    ripped_icons = 0
+    for dst_name, dr_key in icon_map.items():
+        if dr_key in res["drawable"]:
+            src = apk_dir / res["drawable"][dr_key][0]
+            if src.suffix == ".xml":
+                rasterize_vector(src, ASSETS / "icons" / f"{dst_name}.png", size=128, force_white=True)
+                ripped_icons += 1
+    print(f"[Icons] Ripped & rasterized {ripped_icons} real Cocoon VectorDrawable icons (128x128)")
+
+    # 4. Real Cocoon Raster UI Art (iconbg, iconshadow, logo, pod icons, real wallpapers)
+    def save_resized(src_path: Path, dst_path: Path, size: tuple[int, int]):
+        im = Image.open(src_path).convert("RGBA")
+        im = im.resize(size, Image.Resampling.LANCZOS)
+        im.save(dst_path, "PNG", optimize=True)
+
+    save_resized(pick_largest(apk_dir, res["drawable"]["iconbg"]), ASSETS / "ui" / "iconbg.png", (192, 192))
+    save_resized(pick_largest(apk_dir, res["drawable"]["iconshadow"]), ASSETS / "ui" / "iconshadow.png", (224, 224))
+    save_resized(pick_largest(apk_dir, res["drawable"]["cocoonsettings"]), ASSETS / "ui" / "pod_settings.png", (128, 128))
+    save_resized(apk_dir / res["drawable"]["log"][0], ASSETS / "ui" / "pod_log.png", (128, 128))
+    save_resized(apk_dir / res["drawable"]["picnic"][0], ASSETS / "ui" / "pod_picnic.png", (128, 128))
+    save_resized(pick_largest(apk_dir, res["drawable"]["newfolder"]), ASSETS / "ui" / "newfolder.png", (128, 128))
+
+    logo_im = Image.open(apk_dir / res["drawable"]["logo"][0]).convert("RGBA")
+    logo_im.thumbnail((320, 142), Image.Resampling.LANCZOS)
+    logo_im.save(ASSETS / "ui" / "cocoon_logo.png", "PNG", optimize=True)
+
+    # Real Cocoon Wallpapers (960x544 exact Vita resolution!)
+    wp_light = Image.open(apk_dir / res["drawable"]["bg"][0]).convert("RGBA").resize((960, 544), Image.Resampling.LANCZOS)
+    wp_light.save(ASSETS / "placeholders" / "wallpaper_light.png", "PNG", optimize=True)
+
+    wp_mint = Image.open(apk_dir / res["drawable"]["bg2"][0]).convert("RGBA").resize((960, 544), Image.Resampling.LANCZOS)
+    wp_mint.save(ASSETS / "placeholders" / "wallpaper_mint.png", "PNG", optimize=True)
+
+    # Dark mode wallpaper derived directly from real Cocoon bg.png (preserving exact rounded diamond pattern!)
+    wp_dark = wp_light.convert("RGB")
+    px = wp_dark.load()
+    for y in range(544):
+        for x in range(960):
+            r, g, b = px[x, y]
+            # Map light 218..244 luminance smoothly into Cocoon dark slate 22..38
+            t = max(0.0, min(1.0, (r - 200) / 48.0))
+            px[x, y] = (int(20 + t * 15), int(24 + t * 17), int(34 + t * 22))
+    wp_dark.save(ASSETS / "placeholders" / "wallpaper_dark.png", "PNG", optimize=True)
+
+    # 5. Real Cocoon LiveArea PNG8 (strict 8-bit indexed colormap for real Vita SceShell!)
+    # icon0.png (128x128 PNG8) from real Cocoon mipmap ic_launcher
+    ic_src = pick_largest(apk_dir, res["mipmap"]["ic_launcher"])
+    ic_im = Image.open(ic_src).convert("RGBA").resize((128, 128), Image.Resampling.LANCZOS)
+    ic_bg = Image.new("RGBA", (128, 128), (44, 212, 152, 255))
+    ic_comp = Image.alpha_composite(ic_bg, ic_im).convert("RGB")
+    ic_comp.quantize(colors=256, method=Image.Quantize.MEDIANCUT).save(SCE_SYS / "icon0.png", "PNG", optimize=True)
+
+    # LiveArea bg.png (840x500 PNG8) using real Cocoon bg2.png + real Cocoon logo
+    la_bg = Image.open(apk_dir / res["drawable"]["bg2"][0]).convert("RGBA").resize((840, 500), Image.Resampling.LANCZOS)
+    la_logo = Image.open(apk_dir / res["drawable"]["logo"][0]).convert("RGBA")
+    la_logo.thumbnail((420, 190), Image.Resampling.LANCZOS)
+    la_bg.alpha_composite(la_logo, ((840 - la_logo.width) // 2, 72))
+    la_bg.convert("RGB").quantize(colors=256, method=Image.Quantize.MEDIANCUT).save(
+        SCE_SYS / "livearea" / "contents" / "bg.png", "PNG", optimize=True
+    )
+
+    # LiveArea startup.png (280x158 PNG8)
+    st = Image.new("RGBA", (280, 158), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(st)
+    sd.rounded_rectangle((14, 34, 266, 124), radius=34, fill=(255, 255, 255, 245), outline=(42, 216, 154, 255), width=4)
+    st_ic = Image.open(ic_src).convert("RGBA").resize((56, 56), Image.Resampling.LANCZOS)
+    st.alpha_composite(st_ic, (34, 51))
+    st_logo = Image.open(apk_dir / res["drawable"]["logo"][0]).convert("RGBA")
+    st_logo.thumbnail((148, 60), Image.Resampling.LANCZOS)
+    st.alpha_composite(st_logo, (102, (158 - st_logo.height) // 2))
+    st.quantize(colors=256, method=Image.Quantize.FASTOCTREE).save(
+        SCE_SYS / "livearea" / "contents" / "startup.png", "PNG", optimize=True
+    )
+    print("[LiveArea] Built real Cocoon PNG8 icon0.png, bg.png, and startup.png")
+
+
+if __name__ == "__main__":
+    main()

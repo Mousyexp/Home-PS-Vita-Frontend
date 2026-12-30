@@ -127,9 +127,143 @@ void LauncherApp::merge_custom_folders_into_library() {
     }
 }
 
+void LauncherApp::preload_core_assets() {
+    // Load all real Cocoon UI chrome, wallpapers, and 35 vector icons strictly outside any GXM scene!
+    const std::string ui_dir = platform_.asset_root() + "/ui/";
+    static constexpr const char* kUiNames[] = {
+        "iconbg", "iconshadow", "cocoon_logo", "pod_log", "pod_picnic", "pod_settings", "newfolder",
+    };
+    for (const char* name : kUiNames) {
+        TextureId t = renderer_.load_texture_png(ui_dir + name + ".png");
+        if (t != kInvalidTexture) ui_cache_[name] = t;
+    }
+
+    const std::string wp_dir = platform_.asset_root() + "/placeholders/";
+    static constexpr const char* kWallpapers[] = {"wallpaper_light", "wallpaper_dark", "wallpaper_mint"};
+    for (const char* wp : kWallpapers) {
+        TextureId t = renderer_.load_texture_png(wp_dir + wp + ".png");
+        if (t != kInvalidTexture) ui_cache_[wp] = t;
+    }
+
+    static constexpr const char* kIcons[] = {
+        "apps", "back", "battery", "clock", "cocoon", "dreamcast", "edit", "folder",
+        "gamepad", "gb", "gba", "gbc", "genesis", "home", "info", "logpod",
+        "n3ds", "n64", "nds", "nes", "picnic", "pico8", "play", "ps1",
+        "psp", "psvita", "search", "settings", "snes", "sort", "star", "trophy",
+        "volume", "wifi", "zoom",
+    };
+    for (const char* ic : kIcons) {
+        TextureId t = renderer_.load_texture_png(platform_.asset_root() + "/icons/" + ic + ".png");
+        icon_cache_[ic] = t;
+    }
+}
+
+void LauncherApp::render_splash_frame(const std::string& status_msg) {
+    // Show real Cocoon Mint Splash immediately before any disk scan so PS Vita never sits on a black screen!
+    if (!startup_opts_.screenshot_path.empty()) return;
+    renderer_.begin_frame(Color::from_hex(0x22C993));
+    in_frame_ = true;
+
+    const Rect full{0, 0, static_cast<float>(config::kScreenWidth), static_cast<float>(config::kScreenHeight)};
+    TextureId mint_wp = get_ui_texture("wallpaper_mint");
+    if (mint_wp != kInvalidTexture) {
+        renderer_.draw_textured_rect(full, mint_wp, {1, 1, 1, 1});
+    } else {
+        renderer_.draw_gradient_rect(full, Color::from_hex(0x24CE97), Color::from_hex(0x169E74));
+    }
+
+    TextureId logo = get_ui_texture("cocoon_logo");
+    if (logo != kInvalidTexture) {
+        Rect lr{(config::kScreenWidth - 320.0f) * 0.5f, 168.0f, 320.0f, 142.0f};
+        renderer_.draw_textured_rect(lr, logo, {1, 1, 1, 1});
+    } else {
+        renderer_.draw_text(config::kScreenWidth * 0.5f, 214.0f, config::kDisplayName,
+                            40.0f, Color{1, 1, 1, 1}, TextAlign::Center, true);
+    }
+
+    float pill_w = std::clamp(renderer_.measure_text(status_msg, 14.5f, true) + 52.0f, 260.0f, 640.0f);
+    Rect pill{(config::kScreenWidth - pill_w) * 0.5f, 344.0f, pill_w, 38.0f};
+    renderer_.draw_rect(pill, Color{1.0f, 1.0f, 1.0f, 0.92f}, 19.0f);
+    renderer_.draw_text(config::kScreenWidth * 0.5f, pill.y + 10.0f, status_msg,
+                        14.5f, Color::from_hex(0x1D2532), TextAlign::Center, true);
+
+    renderer_.draw_text(config::kScreenWidth * 0.5f, 498.0f,
+                        std::string(config::kDisplayName) + " for PS Vita  |  v" + config::kVersion,
+                        12.0f, Color{1.0f, 1.0f, 1.0f, 0.85f}, TextAlign::Center, true);
+
+    in_frame_ = false;
+    renderer_.end_frame();
+}
+
+void LauncherApp::load_or_scan_library(bool force_rescan) {
+    bool loaded_from_cache = false;
+    if (!settings_.mock_mode && !force_rescan) {
+        loaded_from_cache = load_library_cache(platform_.data_root(), platform_.asset_root(), library_);
+    }
+
+    if (!loaded_from_cache) {
+        if (!settings_.mock_mode) {
+            render_splash_frame("Scanning PS Vita apps, Adrenaline & ROMs...");
+        }
+        library_ = scan_library(platform_.asset_root(), platform_.data_root(), settings_.mock_mode);
+        if (!library_.using_mock_data) {
+            save_library_cache(platform_.data_root(), library_);
+        }
+    }
+
+    apply_player_overrides(library_, player_overrides_);
+    merge_custom_folders_into_library();
+    apply_user_meta_to_library(library_, user_meta_);
+}
+
+void LauncherApp::ensure_picnic_shots_loaded() {
+    if (picnic_shots_loaded_) return;
+    picnic_shots_loaded_ = true;
+    picnic_shots_.clear();
+#ifdef __vita__
+    {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        if (fs::exists("ux0:picture/SCREENSHOT", ec)) {
+            for (const auto& entry : fs::recursive_directory_iterator("ux0:picture/SCREENSHOT", ec)) {
+                if (!entry.is_regular_file(ec)) continue;
+                auto ext = entry.path().extension().string();
+                if (ext == ".png" || ext == ".PNG") {
+                    picnic_shots_.emplace_back(entry.path().stem().string(), entry.path().string());
+                    if (picnic_shots_.size() >= 24) break;
+                }
+            }
+        }
+    }
+#endif
+    if (picnic_shots_.empty()) {
+        for (size_t i = 0; i < std::min<size_t>(6, library_.games.size()); ++i) {
+            picnic_shots_.emplace_back(library_.games[i].title + " - Capture", library_.games[i].hero_path);
+        }
+    }
+}
+
+void LauncherApp::preload_initial_art() {
+    // Warm up the selected hero + first page of tiles off-scene so Frame 1 is immediately rich
+    if (const auto* sel = selected_item()) {
+        if (!sel->hero_path.empty()) load_texture_offscreen(sel->hero_path);
+        if (!sel->is_folder && !sel->cover_path.empty()) load_texture_offscreen(sel->cover_path);
+    }
+    int limit = std::min<int>(12, static_cast<int>(active_items_.size()));
+    for (int i = 0; i < limit; ++i) {
+        const auto& it = active_items_[static_cast<size_t>(i)];
+        if (!it.is_folder && !it.cover_path.empty()) {
+            load_texture_offscreen(it.cover_path);
+        }
+    }
+}
+
 bool LauncherApp::init(const StartupOptions& opts) {
     startup_opts_ = opts;
     settings_.mock_mode = config::kDefaultMockMode || opts.force_mock_mode || !platform_.is_vita_hardware_build();
+
+    preload_core_assets();
+    render_splash_frame("Loading Cocoon...");
 
     load_settings_and_state(platform_.data_root(), settings_, session_);
 
@@ -169,34 +303,8 @@ bool LauncherApp::init(const StartupOptions& opts) {
     custom_folders_ = load_custom_folders(platform_.data_root());
     rom_scan_cfg_ = load_rom_scan_config(platform_.data_root());
     user_meta_ = load_user_meta(platform_.data_root());
-    library_ = scan_library(platform_.asset_root(), platform_.data_root(), settings_.mock_mode);
-    apply_player_overrides(library_, player_overrides_);
-    merge_custom_folders_into_library();
-    apply_user_meta_to_library(library_, user_meta_);
 
-    // Populate Picnic Pod screenshots (real ux0:picture/SCREENSHOT on Vita, else mock captures)
-    picnic_shots_.clear();
-#ifdef __vita__
-    {
-        namespace fs = std::filesystem;
-        std::error_code ec;
-        if (fs::exists("ux0:picture/SCREENSHOT", ec)) {
-            for (const auto& entry : fs::recursive_directory_iterator("ux0:picture/SCREENSHOT", ec)) {
-                if (!entry.is_regular_file(ec)) continue;
-                auto ext = entry.path().extension().string();
-                if (ext == ".png" || ext == ".PNG") {
-                    picnic_shots_.emplace_back(entry.path().stem().string(), entry.path().string());
-                    if (picnic_shots_.size() >= 24) break;
-                }
-            }
-        }
-    }
-#endif
-    if (picnic_shots_.empty()) {
-        for (size_t i = 0; i < std::min<size_t>(6, library_.games.size()); ++i) {
-            picnic_shots_.emplace_back(library_.games[i].title + " - Capture", library_.games[i].hero_path);
-        }
-    }
+    load_or_scan_library(/*force_rescan=*/false);
 
     // Ingest VitaAutoLauncher played.txt sessions if VAL is the sole active return plugin
     std::vector<std::pair<std::string, int>> played;
@@ -228,8 +336,9 @@ bool LauncherApp::init(const StartupOptions& opts) {
             }
         }
         refresh_selected_trophies();
+    } else if (overlay_ == AppOverlay::PicnicPod) {
+        ensure_picnic_shots_loaded();
     } else if (overlay_ == AppOverlay::PlayerPicker) {
-        // Prefer a PSP/PS1 title first so Adrenaline Bubble Booter options are visible in preview
         int chosen = -1;
         for (size_t i = 0; i < active_items_.size(); ++i) {
             if (!active_items_[i].is_folder &&
@@ -257,12 +366,18 @@ bool LauncherApp::init(const StartupOptions& opts) {
         }
         if (chosen >= 0) session_.selected_index = chosen;
     }
+
+    preload_initial_art();
     blur_dirty_ = true;
     return true;
 }
 
 void LauncherApp::shutdown() {
     persist_state();
+    for (auto& [name, tid] : ui_cache_) {
+        if (tid != kInvalidTexture) renderer_.destroy_texture(tid);
+    }
+    ui_cache_.clear();
     for (auto& [path, tid] : icon_cache_) {
         if (tid != kInvalidTexture) renderer_.destroy_texture(tid);
     }
@@ -271,6 +386,9 @@ void LauncherApp::shutdown() {
         if (entry.tex != kInvalidTexture) renderer_.destroy_texture(entry.tex);
     }
     art_cache_.clear();
+    pending_tex_loads_.clear();
+    pending_tex_set_.clear();
+    failed_tex_paths_.clear();
 }
 
 const std::vector<GameItem>& LauncherApp::current_items() const { return active_items_; }
@@ -291,20 +409,26 @@ const GameItem* LauncherApp::selected_item() const {
     return &top;
 }
 
-TextureId LauncherApp::get_texture(const std::string& path) {
+TextureId LauncherApp::get_ui_texture(const std::string& name) {
+    auto it = ui_cache_.find(name);
+    if (it != ui_cache_.end()) return it->second;
+    return kInvalidTexture;
+}
+
+TextureId LauncherApp::load_texture_offscreen(const std::string& path) {
     if (path.empty()) return kInvalidTexture;
     auto it = art_cache_.find(path);
     if (it != art_cache_.end()) {
         it->second.last_used_frame = frame_count_;
         return it->second.tex;
     }
+    if (failed_tex_paths_.count(path) > 0) return kInvalidTexture;
 
-    // Bounded LRU eviction to prevent PS Vita CDRAM/VRAM exhaustion on 300+ game libraries
-    const size_t max_entries = platform_.is_vita_hardware_build() ? 72u : 192u;
+    // Bounded LRU eviction strictly OUTSIDE begin_frame/end_frame to keep Vita GXM 100% stable!
+    const size_t max_entries = platform_.is_vita_hardware_build() ? 48u : 192u;
     if (art_cache_.size() >= max_entries) {
         auto oldest = art_cache_.end();
         for (auto cur = art_cache_.begin(); cur != art_cache_.end(); ++cur) {
-            // Never evict textures used in the current frame
             if (cur->second.last_used_frame >= frame_count_) continue;
             if (oldest == art_cache_.end() || cur->second.last_used_frame < oldest->second.last_used_frame) {
                 oldest = cur;
@@ -317,13 +441,61 @@ TextureId LauncherApp::get_texture(const std::string& path) {
     }
 
     TextureId tid = renderer_.load_texture_png(path);
+    if (tid == kInvalidTexture) {
+        failed_tex_paths_.insert(path);
+        return kInvalidTexture;
+    }
     art_cache_[path] = ArtCacheEntry{tid, frame_count_};
     return tid;
+}
+
+void LauncherApp::process_pending_textures(int max_per_frame) {
+    if (pending_tex_loads_.empty()) return;
+    std::string cur_hero;
+    if (const auto* sel = selected_item()) cur_hero = sel->hero_path;
+
+    int loaded = 0;
+    size_t consumed = 0;
+    while (consumed < pending_tex_loads_.size() && loaded < max_per_frame) {
+        std::string path = pending_tex_loads_[consumed++];
+        pending_tex_set_.erase(path);
+        if (art_cache_.count(path) > 0 || failed_tex_paths_.count(path) > 0) continue;
+        TextureId tid = load_texture_offscreen(path);
+        if (tid != kInvalidTexture && path == cur_hero) {
+            blur_dirty_ = true;
+        }
+        ++loaded;
+    }
+    if (consumed > 0) {
+        pending_tex_loads_.erase(pending_tex_loads_.begin(),
+                                 pending_tex_loads_.begin() + static_cast<std::ptrdiff_t>(consumed));
+    }
+}
+
+TextureId LauncherApp::get_texture(const std::string& path) {
+    if (path.empty()) return kInvalidTexture;
+    auto it = art_cache_.find(path);
+    if (it != art_cache_.end()) {
+        it->second.last_used_frame = frame_count_;
+        return it->second.tex;
+    }
+    if (failed_tex_paths_.count(path) > 0) return kInvalidTexture;
+
+    if (in_frame_) {
+        // NEVER allocate/map Vita GXM textures mid-scene! Queue for next frame before begin_frame().
+        if (pending_tex_set_.count(path) == 0 && pending_tex_loads_.size() < 48) {
+            pending_tex_set_.insert(path);
+            pending_tex_loads_.push_back(path);
+        }
+        return kInvalidTexture;
+    }
+    return load_texture_offscreen(path);
 }
 
 TextureId LauncherApp::get_icon(const std::string& name) {
     auto it = icon_cache_.find(name);
     if (it != icon_cache_.end()) return it->second;
+    if (in_frame_) return kInvalidTexture;
     TextureId tid = renderer_.load_texture_png(platform_.asset_root() + "/icons/" + name + ".png");
     icon_cache_[name] = tid;
     return tid;
@@ -412,6 +584,10 @@ bool LauncherApp::tick_and_render(float dt_sec) {
 
     handle_input(in, dt_sec);
 
+    // Stream queued cover/hero PNGs strictly BEFORE begin_frame() (zero mid-scene GXM mapping!)
+    int load_budget = startup_opts_.screenshot_path.empty() ? 2 : 64;
+    process_pending_textures(load_budget);
+
     ThemePalette pal = active_palette();
 
     // Check if low-res cached blur needs refreshing (only when hero/theme/accent/blur-poc changes!)
@@ -427,6 +603,7 @@ bool LauncherApp::tick_and_render(float dt_sec) {
     }
 
     renderer_.begin_frame(pal.bg_top);
+    in_frame_ = true;
 
     const bool need_blur = (settings_.surface_material == SurfaceMaterial::Glass) ||
                            (overlay_ == AppOverlay::BlurPoc);
@@ -473,10 +650,12 @@ bool LauncherApp::tick_and_render(float dt_sec) {
         frame_count_ >= std::max(2, startup_opts_.screenshot_after_frames)) {
         renderer_.capture_screenshot_png(startup_opts_.screenshot_path);
         screenshot_taken_ = true;
+        in_frame_ = false;
         renderer_.end_frame();
         return false;
     }
 
+    in_frame_ = false;
     renderer_.end_frame();
     return true;
 }
@@ -514,13 +693,13 @@ void LauncherApp::handle_home_input(const InputState& in) {
                    : (rows == 2 ? 6 : (rows == 3 ? 8 : (rows == 4 ? 10 : 12)));
 
     if (has_action(in.pressed, Action::Start)) {
-        platform_.play_sfx("select");
+        platform_.play_sfx("context_menu");
         menu_cursor_ = 0;
         overlay_ = AppOverlay::StartMenu;
         return;
     }
     if (has_action(in.pressed, Action::Select)) {
-        platform_.play_sfx("select");
+        platform_.play_sfx("context_menu");
         quick_cursor_ = 0;
         overlay_ = AppOverlay::QuickSettings;
         return;
@@ -549,6 +728,7 @@ void LauncherApp::handle_home_input(const InputState& in) {
             } else if (dock_index_ == 2) {
                 overlay_ = AppOverlay::LogPod;
             } else if (dock_index_ == 3) {
+                ensure_picnic_shots_loaded();
                 picnic_cursor_ = 0;
                 overlay_ = AppOverlay::PicnicPod;
             } else if (dock_index_ == 4) {
@@ -625,6 +805,8 @@ void LauncherApp::handle_home_input(const InputState& in) {
         }
 
         if (next != cur) {
+            const int per_page = std::max(1, rows * cols);
+            const bool changed_page = (rows > 1 && (cur / per_page) != (next / per_page));
             if (edit_grid_mode_ && edit_picked_index_ >= 0) {
                 std::swap(active_items_[static_cast<size_t>(cur)],
                           active_items_[static_cast<size_t>(next)]);
@@ -632,7 +814,7 @@ void LauncherApp::handle_home_input(const InputState& in) {
                 if (session_.active_folder_id.empty()) library_.home_items = active_items_;
             }
             session_.selected_index = next;
-            platform_.play_sfx("navigate");
+            platform_.play_sfx(changed_page ? "page_change" : "navigate");
         }
     }
 
@@ -641,14 +823,14 @@ void LauncherApp::handle_home_input(const InputState& in) {
 
     if (has_action(in.pressed, Action::Info)) {
         if (const auto* sel = selected_item(); sel && !sel->is_folder) {
-            platform_.play_sfx("select");
+            platform_.play_sfx("hero_info_on");
             game_info_tab_ = 0;
             game_info_tabs_open_ = false;
             refresh_selected_trophies();
             overlay_ = AppOverlay::GameInfo;
         }
     } else if (has_action(in.pressed, Action::Menu)) {
-        platform_.play_sfx("select");
+        platform_.play_sfx("context_menu");
         menu_cursor_ = 0;
         overlay_ = AppOverlay::ItemMenu;
     } else if (has_action(in.pressed, Action::Confirm)) {
@@ -656,7 +838,7 @@ void LauncherApp::handle_home_input(const InputState& in) {
             if (edit_picked_index_ < 0) {
                 edit_picked_index_ = session_.selected_index;
                 edit_undo_snapshot_ = active_items_;
-                platform_.play_sfx("select");
+                platform_.play_sfx("pickup");
                 toast_msg_ = "Tile picked up - move with D-pad, Confirm to drop";
                 toast_timer_ = 2.0f;
             } else {
@@ -666,7 +848,7 @@ void LauncherApp::handle_home_input(const InputState& in) {
                     for (const auto& hi : library_.home_items) user_meta_.home_order.push_back(hi.id);
                     save_user_meta(platform_.data_root(), user_meta_);
                 }
-                platform_.play_sfx("toggle");
+                platform_.play_sfx("place");
                 toast_msg_ = "Tile order saved";
                 toast_timer_ = 1.6f;
             }
@@ -712,7 +894,7 @@ void LauncherApp::handle_home_input(const InputState& in) {
                 session_.selected_index = target;
                 session_.docket_expanded = false;
                 focus_on_dock_ = false;
-                platform_.play_sfx("navigate");
+                platform_.play_sfx(rows > 1 ? "page_change" : "navigate");
             }
             sync_state_from_selection();
             return;
@@ -720,12 +902,12 @@ void LauncherApp::handle_home_input(const InputState& in) {
 
         // Treat short release as a tap
         if (last_right_pill_rect_.contains(in.touch_pos.x, in.touch_pos.y)) {
-            platform_.play_sfx("select");
+            platform_.play_sfx("context_menu");
             quick_cursor_ = 0;
             overlay_ = AppOverlay::QuickSettings;
             return;
         }
-        float dock_y = settings_.dock_on_top ? 10.0f : (config::kScreenHeight - 64.0f);
+        float dock_y = settings_.dock_on_top ? 10.0f : (config::kScreenHeight - 62.0f);
         Rect dock_rect{config::kScreenWidth * 0.5f - 186.0f, dock_y, 372.0f, 52.0f};
         if (dock_rect.contains(in.touch_pos.x, in.touch_pos.y)) {
             int slot = std::clamp(static_cast<int>((in.touch_pos.x - dock_rect.x) / (dock_rect.w / 6.0f)), 0, 5);
@@ -735,7 +917,7 @@ void LauncherApp::handle_home_input(const InputState& in) {
             if (slot == 0) overlay_ = AppOverlay::AppDrawer;
             else if (slot == 1) overlay_ = AppOverlay::Search;
             else if (slot == 2) overlay_ = AppOverlay::LogPod;
-            else if (slot == 3) overlay_ = AppOverlay::PicnicPod;
+            else if (slot == 3) { ensure_picnic_shots_loaded(); overlay_ = AppOverlay::PicnicPod; }
             else if (slot == 4) overlay_ = AppOverlay::BlurPoc;
             else if (slot == 5) overlay_ = AppOverlay::Settings;
             return;
@@ -759,23 +941,27 @@ void LauncherApp::handle_home_input(const InputState& in) {
 
 void LauncherApp::handle_game_info_input(const InputState& in) {
     if (has_action(in.pressed, Action::Cancel)) {
-        if (game_info_tabs_open_) game_info_tabs_open_ = false;
-        else overlay_ = AppOverlay::None;
-        platform_.play_sfx("back");
+        if (game_info_tabs_open_) {
+            game_info_tabs_open_ = false;
+            platform_.play_sfx("hero_info_off");
+        } else {
+            overlay_ = AppOverlay::None;
+            platform_.play_sfx("hero_info_off");
+        }
     } else if (has_action(in.pressed, Action::Info)) {
         game_info_tabs_open_ = !game_info_tabs_open_;
         if (game_info_tabs_open_) refresh_selected_trophies();
-        platform_.play_sfx("select");
+        platform_.play_sfx(game_info_tabs_open_ ? "hero_info_on" : "hero_info_off");
     } else if (has_action(in.pressed, Action::Left) || has_action(in.pressed, Action::L1)) {
         game_info_tabs_open_ = true;
         game_info_tab_ = (game_info_tab_ + 3) % 4;
         if (game_info_tab_ == 2) refresh_selected_trophies();
-        platform_.play_sfx("navigate");
+        platform_.play_sfx("hero_info_tab");
     } else if (has_action(in.pressed, Action::Right) || has_action(in.pressed, Action::R1)) {
         game_info_tabs_open_ = true;
         game_info_tab_ = (game_info_tab_ + 1) % 4;
         if (game_info_tab_ == 2) refresh_selected_trophies();
-        platform_.play_sfx("navigate");
+        platform_.play_sfx("hero_info_tab");
     } else if (has_action(in.pressed, Action::Confirm)) {
         if (const auto* sel = selected_item()) launch_item(*sel);
     } else if (in.touch_pressed) {
@@ -784,7 +970,7 @@ void LauncherApp::handle_game_info_input(const InputState& in) {
             Rect play_btn{760, 368, 172, 38};
             if (back_pill.contains(in.touch_pos.x, in.touch_pos.y)) {
                 overlay_ = AppOverlay::None;
-                platform_.play_sfx("back");
+                platform_.play_sfx("hero_info_off");
                 return;
             }
             if (play_btn.contains(in.touch_pos.x, in.touch_pos.y)) {
@@ -797,7 +983,7 @@ void LauncherApp::handle_game_info_input(const InputState& in) {
                     game_info_tabs_open_ = true;
                     game_info_tab_ = t;
                     if (t == 2) refresh_selected_trophies();
-                    platform_.play_sfx("select");
+                    platform_.play_sfx("hero_info_tab");
                     return;
                 }
             }
@@ -807,7 +993,7 @@ void LauncherApp::handle_game_info_input(const InputState& in) {
                 if (tr.contains(in.touch_pos.x, in.touch_pos.y)) {
                     game_info_tab_ = t;
                     if (t == 2) refresh_selected_trophies();
-                    platform_.play_sfx("navigate");
+                    platform_.play_sfx("hero_info_tab");
                     return;
                 }
             }
@@ -913,6 +1099,7 @@ void LauncherApp::handle_start_menu_input(const InputState& in) {
                 overlay_ = AppOverlay::LogPod;
                 break;
             case 6:
+                ensure_picnic_shots_loaded();
                 picnic_cursor_ = 0;
                 overlay_ = AppOverlay::PicnicPod;
                 break;
@@ -924,11 +1111,9 @@ void LauncherApp::handle_start_menu_input(const InputState& in) {
                 overlay_ = AppOverlay::Settings;
                 break;
             case 9:
-                library_ = scan_library(platform_.asset_root(), platform_.data_root(), settings_.mock_mode);
-                apply_player_overrides(library_, player_overrides_);
-                merge_custom_folders_into_library();
-                apply_user_meta_to_library(library_, user_meta_);
+                load_or_scan_library(/*force_rescan=*/true);
                 rebuild_active_list();
+                preload_initial_art();
                 toast_msg_ = "Library rescanned (" + std::to_string(library_.games.size()) + " titles)";
                 toast_timer_ = 2.0f;
                 break;
@@ -951,15 +1136,16 @@ void LauncherApp::handle_item_menu_input(const InputState& in) {
         const auto* sel = selected_item();
         overlay_ = AppOverlay::None;
         if (!sel) return;
-        platform_.play_sfx("select");
         if (menu_cursor_ == 0) {
             activate_selected_item(/*bypass_info=*/true);
         } else if (menu_cursor_ == 1 && !sel->is_folder) {
+            platform_.play_sfx("hero_info_on");
             game_info_tab_ = 0;
             game_info_tabs_open_ = true;
             refresh_selected_trophies();
             overlay_ = AppOverlay::GameInfo;
         } else if (menu_cursor_ == 2 && !sel->is_folder) {
+            platform_.play_sfx("select");
             player_cursor_ = 0;
             auto choices = available_players_for_platform(sel->platform);
             for (size_t i = 0; i < choices.size(); ++i) {
@@ -973,6 +1159,7 @@ void LauncherApp::handle_item_menu_input(const InputState& in) {
         } else if (menu_cursor_ == 3 && !sel->is_folder) {
             if (auto* g = library_.find_game_mut(sel->id)) {
                 g->favorite = !g->favorite;
+                platform_.play_sfx(g->favorite ? "favorite" : "toggle_off");
                 if (g->favorite) {
                     user_meta_.favorited_ids.insert(g->id);
                     user_meta_.unfavorited_ids.erase(g->id);
@@ -987,8 +1174,10 @@ void LauncherApp::handle_item_menu_input(const InputState& in) {
             }
             rebuild_active_list();
         } else if (menu_cursor_ == 4 && !sel->is_folder) {
+            platform_.play_sfx("select");
             add_selected_to_custom_folder();
         } else if (menu_cursor_ == 5) {
+            platform_.play_sfx("pickup");
             edit_grid_mode_ = true;
             edit_picked_index_ = session_.selected_index;
             edit_undo_snapshot_ = active_items_;
@@ -1071,14 +1260,13 @@ void LauncherApp::handle_settings_input(const InputState& in) {
             break;
         case 10:
             settings_.mock_mode = !settings_.mock_mode;
-            library_ = scan_library(platform_.asset_root(), platform_.data_root(), settings_.mock_mode);
-            apply_player_overrides(library_, player_overrides_);
-            merge_custom_folders_into_library();
-            apply_user_meta_to_library(library_, user_meta_);
+            load_or_scan_library(/*force_rescan=*/false);
             rebuild_active_list();
+            preload_initial_art();
             break;
         case 11:
             settings_.sound_enabled = !settings_.sound_enabled;
+            if (!settings_.sound_enabled) platform_.play_sfx("toggle_off");
             platform_.set_sound_enabled(settings_.sound_enabled);
             break;
         case 12:
@@ -1234,11 +1422,9 @@ void LauncherApp::handle_quick_settings_input(const InputState& in) {
                 break;
             case 5:
                 settings_.mock_mode = !settings_.mock_mode;
-                library_ = scan_library(platform_.asset_root(), platform_.data_root(), settings_.mock_mode);
-                apply_player_overrides(library_, player_overrides_);
-                merge_custom_folders_into_library();
-                apply_user_meta_to_library(library_, user_meta_);
+                load_or_scan_library(/*force_rescan=*/false);
                 rebuild_active_list();
+                preload_initial_art();
                 break;
             case 6:
                 export_rtl_theme_if_active();
@@ -1512,11 +1698,9 @@ void LauncherApp::handle_scan_settings_input(const InputState& in) {
         }
     } else if (scan_cursor_ == 9 && has_action(in.pressed, Action::Confirm)) {
         save_rom_scan_config(platform_.data_root(), rom_scan_cfg_);
-        library_ = scan_library(platform_.asset_root(), platform_.data_root(), settings_.mock_mode);
-        apply_player_overrides(library_, player_overrides_);
-        merge_custom_folders_into_library();
-        apply_user_meta_to_library(library_, user_meta_);
+        load_or_scan_library(/*force_rescan=*/true);
         rebuild_active_list();
+        preload_initial_art();
         overlay_ = AppOverlay::None;
         toast_msg_ = "Rescanned library (" + std::to_string(library_.games.size()) + " titles)";
         toast_timer_ = 2.4f;
@@ -1596,7 +1780,7 @@ void LauncherApp::activate_selected_item(bool bypass_info) {
         return;
     }
     if (settings_.show_info_before_launch && !bypass_info) {
-        platform_.play_sfx("select");
+        platform_.play_sfx("hero_info_on");
         game_info_tab_ = 0;
         game_info_tabs_open_ = false;
         refresh_selected_trophies();
@@ -1719,7 +1903,7 @@ void LauncherApp::draw_cocoon_tile(Rect tile, const GameItem& item, const ThemeP
     const float rad = std::clamp(tile.w * 0.21f, 10.0f, 24.0f);
 
     if (item.is_folder) {
-        // Real Cocoon candy-colored folder icon with raised top-left folder tab!
+        // Real Cocoon candy-colored folder icon with raised top-left folder tab + real ripped platform glyph!
         Color base = item.accent_color;
         Color top_col{
             std::min(1.0f, base.r * 1.18f + 0.08f),
@@ -1742,33 +1926,57 @@ void LauncherApp::draw_cocoon_tile(Rect tile, const GameItem& item, const ThemeP
         Rect tab{tile.x + tile.w * 0.02f, tile.y, tile.w * 0.44f, tab_h * 1.65f};
         renderer_.draw_rect(tab, top_col, std::max(6.0f, rad * 0.48f));
 
-        // Main squircle folder body with subtle top gloss & crisp SDF rim
+        // Main squircle folder body with subtle top gloss & crisp rim
         renderer_.draw_gradient_rect(body, top_col, bot_col, rad);
         renderer_.draw_rect({body.x + 2.0f, body.y + 2.0f, body.w - 4.0f, body.h * 0.28f},
-                            Color{1.0f, 1.0f, 1.0f, 0.11f}, rad * 0.90f);
-        renderer_.draw_rect_outline(body, Color{1.0f, 1.0f, 1.0f, 0.34f}, 1.5f, rad);
+                            Color{1.0f, 1.0f, 1.0f, 0.12f}, rad * 0.90f);
+        renderer_.draw_rect_outline(body, Color{1.0f, 1.0f, 1.0f, 0.36f}, 1.5f, rad);
 
-        // Large centered white platform/category glyph
+        // Large centered white real Cocoon platform/category glyph
         std::string icon_key = "folder";
         if (item.folder_id == "smart_favorites") icon_key = "star";
         else if (item.folder_id.rfind("smart_", 0) == 0) icon_key = platform_icon_name(item.platform);
 
-        float isz = body.w * 0.50f;
+        float isz = body.w * 0.52f;
         Rect ir{body.x + (body.w - isz) * 0.5f, body.y + (body.h - isz) * 0.5f, isz, isz};
-        renderer_.draw_textured_rect(ir, get_icon(icon_key), Color{1, 1, 1, 0.96f});
+        renderer_.draw_textured_rect(ir, get_icon(icon_key), Color{1, 1, 1, 0.97f});
     } else {
-        // Real Cocoon 1:1 square game tile with thick pure-white/surface bezel frame & drop shadow!
-        draw_soft_shadow(tile, rad, pal);
-        renderer_.draw_rect(tile, pal.tile_frame, rad);
-        renderer_.draw_rect_outline(tile, pal.tile_border.with_alpha(pal.is_light ? 0.55f : 0.35f), 1.2f, rad);
+        // Real Cocoon 1:1 square game tile using the ripped iconshadow.png + iconbg.png 3D beveled frame!
+        TextureId shadow_tex = get_ui_texture("iconshadow");
+        TextureId bg_tex = get_ui_texture("iconbg");
 
-        float frame = std::clamp(tile.w * 0.052f, 3.5f, 6.5f);
+        if (shadow_tex != kInvalidTexture && pal.is_light) {
+            Rect sr{tile.x - tile.w * 0.19f, tile.y - tile.h * 0.15f,
+                    tile.w * 1.38f, tile.h * 1.38f};
+            renderer_.draw_textured_rect(sr, shadow_tex, Color{1, 1, 1, 0.95f});
+        } else {
+            draw_soft_shadow(tile, rad, pal);
+        }
+
+        if (bg_tex != kInvalidTexture) {
+            Color frame_tint = pal.is_light ? Color{1, 1, 1, 1} : pal.tile_frame;
+            renderer_.draw_textured_rect(tile, bg_tex, frame_tint);
+        } else {
+            renderer_.draw_rect(tile, pal.tile_frame, rad);
+            renderer_.draw_rect_outline(tile, pal.tile_border.with_alpha(pal.is_light ? 0.55f : 0.35f), 1.2f, rad);
+        }
+
+        float frame = std::clamp(tile.w * 0.068f, 4.0f, 8.0f);
         Rect art{tile.x + frame, tile.y + frame, tile.w - frame * 2.0f, tile.h - frame * 2.0f};
-        renderer_.draw_textured_rect(art, get_texture(item.cover_path), {1, 1, 1, 1}, std::max(6.0f, rad - frame));
+        TextureId cov = get_texture(item.cover_path);
+        if (cov != kInvalidTexture) {
+            renderer_.draw_textured_rect(art, cov, {1, 1, 1, 1}, std::max(5.0f, rad - frame));
+        } else {
+            // Clean platform-tinted tile while cover streams in on the next frame (zero flicker!)
+            renderer_.draw_rect(art, item.accent_color.with_alpha(0.85f), std::max(5.0f, rad - frame));
+            float isz = art.w * 0.44f;
+            renderer_.draw_textured_rect({art.x + (art.w - isz) * 0.5f, art.y + (art.h - isz) * 0.5f, isz, isz},
+                                         get_icon(platform_icon_name(item.platform)), Color{1, 1, 1, 0.85f});
+        }
 
         if (item.favorite && tile.w >= 64.0f) {
             Rect badge{art.x + art.w - 22.0f, art.y + 5.0f, 18.0f, 18.0f};
-            renderer_.draw_rect(badge, Color{0.0f, 0.0f, 0.0f, 0.38f}, 9.0f);
+            renderer_.draw_rect(badge, Color{0.0f, 0.0f, 0.0f, 0.45f}, 9.0f);
             renderer_.draw_textured_rect({badge.x + 3.0f, badge.y + 3.0f, 12.0f, 12.0f},
                                          get_icon("star"), pal.warning);
         }
@@ -1843,58 +2051,56 @@ void LauncherApp::render_backdrop(const ThemePalette& pal, bool for_blur_capture
         return;
     }
 
-    // Cocoon signature subtle diagonal geometric wallpaper pattern
+    // Real ripped Cocoon diagonal diamond wallpaper (pinned in ui_cache_, never evicted!)
     if (settings_.theme_mode != ThemeMode::Oled) {
-        const std::string wp_path = platform_.asset_root() +
-            (pal.is_light ? "/placeholders/wallpaper_light.png" : "/placeholders/wallpaper_dark.png");
-        TextureId wp = get_texture(wp_path);
+        TextureId wp = get_ui_texture(pal.is_light ? "wallpaper_light" : "wallpaper_dark");
         if (wp != kInvalidTexture) {
             renderer_.draw_textured_rect(full, wp, {1, 1, 1, 1});
         }
     }
 
-    // Optional soft Hero ambient wash (only when a game is focused or Fullscreen hero is active)
+    // Fullscreen ambient hero wash when user picks HeroStyle::Fullscreen (or for frosted glass blur capture)
     const auto* sel = selected_item();
-    if (sel && !sel->is_folder && settings_.hero_style != HeroStyle::None) {
+    if (sel && !sel->is_folder &&
+        (settings_.hero_style == HeroStyle::Fullscreen || for_blur_capture)) {
         TextureId hero_tex = get_texture(sel->hero_path);
         if (hero_tex != kInvalidTexture) {
-            if (settings_.hero_style == HeroStyle::Fullscreen || for_blur_capture) {
-                renderer_.draw_textured_rect(full, hero_tex, Color{1, 1, 1, pal.is_light ? 0.36f : 0.56f});
-                renderer_.draw_gradient_rect(full, pal.bg_top.with_alpha(pal.is_light ? 0.42f : 0.28f),
-                                             pal.bg_bottom.with_alpha(pal.is_light ? 0.80f : 0.82f));
-            } else {
-                Rect hero_band{0, 0, static_cast<float>(config::kScreenWidth), 220.0f};
-                renderer_.draw_textured_rect(hero_band, hero_tex, Color{1, 1, 1, pal.is_light ? 0.28f : 0.42f});
-                renderer_.draw_gradient_rect(hero_band, pal.bg_top.with_alpha(0.05f), pal.bg_bottom.with_alpha(0.96f));
-            }
+            renderer_.draw_textured_rect(full, hero_tex, Color{1, 1, 1, pal.is_light ? 0.34f : 0.56f});
+            renderer_.draw_gradient_rect(full, pal.bg_top.with_alpha(pal.is_light ? 0.38f : 0.25f),
+                                         pal.bg_bottom.with_alpha(pal.is_light ? 0.80f : 0.84f));
         }
     }
 }
 
 void LauncherApp::render_home(const ThemePalette& pal) {
     last_tile_rects_.clear();
+
+    const bool docket_mode = (settings_.grid_rows == 1 && settings_.one_row_style == OneRowStyle::Docket);
+    const bool show_top_banner = (!docket_mode && settings_.hero_style != HeroStyle::None);
+
+    float top_offset = settings_.dock_on_top ? 70.0f : 56.0f;
+
+    if (show_top_banner) {
+        // Real Cocoon Single-Screen Top Banner Hero Section (full-bleed game/folder showcase!)
+        float banner_y = settings_.dock_on_top ? 68.0f : 0.0f;
+        float banner_h = settings_.dock_on_top ? 132.0f : 190.0f;
+        render_hero(pal, {0.0f, banner_y, static_cast<float>(config::kScreenWidth), banner_h});
+        top_offset = banner_y + banner_h + 10.0f;
+    }
+
+    // Float Cocoon Top-Left & Top-Right Status Capsules ON TOP of the Top Banner (matching real Cocoon!)
     render_status_bar(pal);
 
-    float top_offset = settings_.dock_on_top ? 72.0f : 56.0f;
     if (return_plugin_status_ == ReturnPluginStatus::ConflictBothInstalled) {
-        Rect warn{24, top_offset, config::kScreenWidth - 48.0f, 30.0f};
-        renderer_.draw_rect(warn, pal.danger.with_alpha(0.94f), 15.0f);
-        renderer_.draw_text(warn.x + 14, warn.y + 7,
-                            "WARNING: Both VitaAutoLauncher & Return-to-Launcher detected! Remove one to prevent LiveArea freezes.",
-                            12.5f, Color{1, 1, 1, 1}, TextAlign::Left, true);
-        top_offset += 36.0f;
+        Rect warn{24, top_offset, config::kScreenWidth - 48.0f, 28.0f};
+        renderer_.draw_rect(warn, pal.danger.with_alpha(0.95f), 14.0f);
+        renderer_.draw_text(warn.x + 14, warn.y + 6,
+                            "WARNING: Both VitaAutoLauncher & Return-to-Launcher detected! Remove one to prevent freezes.",
+                            12.0f, Color{1, 1, 1, 1}, TextAlign::Left, true);
+        top_offset += 34.0f;
     }
 
-    float bottom_limit = settings_.dock_on_top ? (config::kScreenHeight - 54.0f) : (config::kScreenHeight - 76.0f);
-    const bool docket_mode = (settings_.grid_rows == 1 && settings_.one_row_style == OneRowStyle::Docket);
-
-    if (!docket_mode) {
-        // Sleek floating Cocoon title ribbon (no clunky boxy hero card!)
-        Rect title_bar{24.0f, top_offset, config::kScreenWidth - 48.0f, 36.0f};
-        render_hero(pal, title_bar);
-        top_offset += 44.0f;
-    }
-
+    float bottom_limit = settings_.dock_on_top ? (config::kScreenHeight - 52.0f) : (config::kScreenHeight - 70.0f);
     Rect grid_rect{24.0f, top_offset,
                    config::kScreenWidth - 48.0f,
                    std::max(140.0f, bottom_limit - top_offset)};
@@ -1908,7 +2114,7 @@ void LauncherApp::render_status_bar(const ThemePalette& pal) {
     SystemTelemetry tel = platform_.telemetry();
     float y = settings_.dock_on_top ? (config::kScreenHeight - 44.0f) : 12.0f;
 
-    // Top-Left Cocoon Capsule (Profile/Breadcrumb or Folder Back + Title)
+    // Top-Left Cocoon Capsule ([L] + Real Cocoon Icon + Title, or Back + Folder Name)
     bool in_folder = !session_.active_folder_id.empty();
     std::string label = config::kDisplayName;
     if (in_folder) {
@@ -1919,12 +2125,11 @@ void LauncherApp::render_status_bar(const ThemePalette& pal) {
     if (library_.using_mock_data && !in_folder) label += "  [MOCK]";
     if (edit_grid_mode_) label += "  [EDIT]";
 
-    float left_w = std::clamp(renderer_.measure_text(label, 14.0f, true) + 74.0f, 144.0f, 440.0f);
-    Rect left_pill{22.0f, y, left_w, 34.0f};
+    float left_w = std::clamp(renderer_.measure_text(label, 14.0f, true) + 78.0f, 148.0f, 440.0f);
+    Rect left_pill{20.0f, y, left_w, 34.0f};
     draw_soft_shadow(left_pill, 17.0f, pal);
     renderer_.draw_glass_panel(left_pill, pal.pill_bg, pal.glass_rim, 17.0f, settings_.surface_material);
 
-    // Bumper / Back badge inside left pill
     Rect lbadge{left_pill.x + 8.0f, left_pill.y + 7.0f, 24.0f, 20.0f};
     renderer_.draw_rect(lbadge, pal.badge_bg, 10.0f);
     renderer_.draw_text(lbadge.x + 12.0f, lbadge.y + 3.5f, in_folder ? (tel.enter_is_circle ? "X" : "O") : "L",
@@ -1933,9 +2138,10 @@ void LauncherApp::render_status_bar(const ThemePalette& pal) {
         renderer_.draw_textured_rect({lbadge.x + 28.0f, left_pill.y + 9.0f, 16.0f, 16.0f},
                                      get_icon("back"), pal.text_primary);
     } else {
-        renderer_.draw_rect({lbadge.x + 30.0f, left_pill.y + 11.0f, 12.0f, 12.0f}, pal.accent_start, 6.0f);
+        renderer_.draw_textured_rect({lbadge.x + 27.0f, left_pill.y + 7.5f, 19.0f, 19.0f},
+                                     get_icon("cocoon"), pal.accent_start);
     }
-    renderer_.draw_text(left_pill.x + 56.0f, left_pill.y + 8.5f, label, 14.0f, pal.text_primary, TextAlign::Left, true);
+    renderer_.draw_text(left_pill.x + 58.0f, left_pill.y + 8.5f, label, 14.0f, pal.text_primary, TextAlign::Left, true);
 
     // Optional Sort chip next to folder header (matching Cocoon fullscreenfolder.png)
     if (in_folder) {
@@ -1949,12 +2155,12 @@ void LauncherApp::render_status_bar(const ThemePalette& pal) {
         renderer_.draw_text(spill.x + 32.0f, spill.y + 9.0f, sort_txt, 12.5f, pal.text_primary, TextAlign::Left, true);
     }
 
-    // Top-Right Cocoon Status Capsule ([R] + Wi-Fi icon + Battery icon + % + Clock)
+    // Top-Right Cocoon Status Capsule ([R] + Real Wi-Fi + Real Battery + % + Clock, matching iconstyle.png!)
     std::string pct_str = std::to_string(tel.battery_percent) + "%";
     float pct_w = renderer_.measure_text(pct_str, 13.0f, true);
     float clk_w = renderer_.measure_text(tel.clock_text, 13.5f, true);
     float right_w = 24.0f + 12.0f + 22.0f + 24.0f + pct_w + 14.0f + clk_w + 24.0f;
-    Rect right_pill{config::kScreenWidth - 22.0f - right_w, y, right_w, 34.0f};
+    Rect right_pill{config::kScreenWidth - 20.0f - right_w, y, right_w, 34.0f};
     last_right_pill_rect_ = right_pill;
     draw_soft_shadow(right_pill, 17.0f, pal);
     renderer_.draw_glass_panel(right_pill, pal.pill_bg, pal.glass_rim, 17.0f, settings_.surface_material);
@@ -1984,31 +2190,140 @@ void LauncherApp::render_status_bar(const ThemePalette& pal) {
 
 void LauncherApp::render_hero(const ThemePalette& pal, Rect area) {
     const auto* sel = selected_item();
+    renderer_.push_clip(area);
+
     if (!sel) {
-        renderer_.draw_text(area.x + area.w * 0.5f, area.y + 8.0f,
-                            "No titles found - enable Mock Mode in Settings to preview.",
-                            14.5f, pal.text_secondary, TextAlign::Center);
+        renderer_.draw_gradient_rect(area, pal.accent_start, pal.accent_end);
+        renderer_.draw_text(area.x + area.w * 0.5f, area.y + area.h * 0.55f,
+                            "No titles found - enable Mock Mode in Settings or Rescan Library.",
+                            15.0f, Color{1, 1, 1, 1}, TextAlign::Center, true);
+        renderer_.pop_clip();
         return;
     }
 
-    // Sleek centered Cocoon floating selection pill (clean, airy, zero boxy clutter)
-    std::string plat_str = sel->is_folder ? "FOLDER" : platform_short_name(sel->platform);
-    std::string right_meta = sel->is_folder ? sel->subtitle : format_playtime(sel->playtime_seconds);
-    float pw = renderer_.measure_text(plat_str, 11.5f, true) + 18.0f;
-    float tw = renderer_.measure_text(sel->title, 15.5f, true);
-    float mw = renderer_.measure_text(right_meta, 12.0f, false);
-    float total_w = std::clamp(pw + tw + mw + 54.0f, 220.0f, area.w - 40.0f);
+    if (sel->is_folder) {
+        // Real Cocoon vibrant candy Folder Top Banner with large subtle real platform icon watermark!
+        Color base = sel->accent_color;
+        Color top_c{
+            std::min(1.0f, base.r * 1.15f + 0.08f),
+            std::min(1.0f, base.g * 1.15f + 0.08f),
+            std::min(1.0f, base.b * 1.15f + 0.08f),
+            1.0f,
+        };
+        Color bot_c{base.r * 0.72f, base.g * 0.72f, base.b * 0.72f, 1.0f};
+        renderer_.draw_gradient_rect(area, top_c, bot_c);
 
-    Rect pill{area.x + (area.w - total_w) * 0.5f, area.y + 1.0f, total_w, 34.0f};
-    draw_soft_shadow(pill, 17.0f, pal);
-    renderer_.draw_glass_panel(pill, pal.pill_bg, pal.glass_rim, 17.0f, settings_.surface_material);
+        // Subtle Cocoon diagonal wallpaper texture blended softly over folder banner
+        TextureId wp = get_ui_texture("wallpaper_mint");
+        if (wp != kInvalidTexture) {
+            renderer_.draw_textured_rect(area, wp, Color{1.0f, 1.0f, 1.0f, 0.14f});
+        }
 
-    Rect ptag{pill.x + 8.0f, pill.y + 6.0f, pw, 22.0f};
-    renderer_.draw_rect(ptag, sel->accent_color, 11.0f);
-    renderer_.draw_text(ptag.x + ptag.w * 0.5f, ptag.y + 4.0f, plat_str, 11.0f, Color{1, 1, 1, 1}, TextAlign::Center, true);
+        // Large real platform icon watermark on the right side
+        std::string icon_key = "folder";
+        if (sel->folder_id == "smart_favorites") icon_key = "star";
+        else if (sel->folder_id.rfind("smart_", 0) == 0) icon_key = platform_icon_name(sel->platform);
 
-    renderer_.draw_text(ptag.x + ptag.w + 12.0f, pill.y + 8.0f, sel->title, 15.0f, pal.text_primary, TextAlign::Left, true);
-    renderer_.draw_text(pill.x + pill.w - 14.0f, pill.y + 9.5f, right_meta, 12.0f, pal.text_secondary, TextAlign::Right);
+        float wm_sz = std::min(136.0f, area.h * 0.76f);
+        renderer_.draw_textured_rect({area.x + area.w - wm_sz - 34.0f, area.y + area.h - wm_sz + 8.0f, wm_sz, wm_sz},
+                                     get_icon(icon_key), Color{1, 1, 1, 0.22f});
+
+        // Subtle bottom scrim for crisp typography
+        renderer_.draw_gradient_rect({area.x, area.y + area.h * 0.45f, area.w, area.h * 0.55f},
+                                     Color{0, 0, 0, 0.0f}, Color{0, 0, 0, 0.28f});
+
+        float title_y = area.y + area.h - 80.0f;
+        renderer_.draw_text(27.0f, title_y + 1.5f, sel->title, 26.0f, Color{0, 0, 0, 0.28f}, TextAlign::Left, true);
+        renderer_.draw_text(26.0f, title_y, sel->title, 26.0f, Color{1, 1, 1, 1}, TextAlign::Left, true);
+
+        float pill_y = area.y + area.h - 40.0f;
+        float px = 26.0f;
+
+        // Crisp white folder count capsule
+        float cw = renderer_.measure_text(sel->subtitle, 12.5f, true) + 42.0f;
+        renderer_.draw_rect({px, pill_y, cw, 28.0f}, Color{1, 1, 1, 0.94f}, 14.0f);
+        renderer_.draw_textured_rect({px + 10.0f, pill_y + 6.0f, 16.0f, 16.0f}, get_icon(icon_key), base);
+        renderer_.draw_text(px + 32.0f, pill_y + 6.5f, sel->subtitle, 12.5f, Color::from_hex(0x1E2532), TextAlign::Left, true);
+        px += cw + 10.0f;
+
+        SystemTelemetry tel = platform_.telemetry();
+        std::string open_hint = std::string("Press ") + (tel.enter_is_circle ? "O" : "X") + " to open folder";
+        float hw = renderer_.measure_text(open_hint, 12.0f, true) + 24.0f;
+        renderer_.draw_rect({px, pill_y, hw, 28.0f}, Color{0, 0, 0, 0.26f}, 14.0f);
+        renderer_.draw_text(px + 12.0f, pill_y + 7.0f, open_hint, 12.0f, Color{1, 1, 1, 0.94f}, TextAlign::Left, true);
+    } else {
+        // Real Cocoon Full-Bleed Game Hero Top Banner (matching frame_000.png!)
+        TextureId hero_tex = get_texture(sel->hero_path);
+        if (hero_tex != kInvalidTexture) {
+            renderer_.draw_textured_rect(area, hero_tex, {1, 1, 1, 1});
+        } else {
+            Color c1 = sel->accent_color;
+            Color c2{c1.r * 0.45f, c1.g * 0.45f, c1.b * 0.55f, 1.0f};
+            renderer_.draw_gradient_rect(area, c1, c2);
+        }
+
+        // Crisp cinematic bottom vignette scrim so game title & badges pop over ANY artwork
+        renderer_.draw_gradient_rect({area.x, area.y, area.w, 54.0f},
+                                     Color{0.04f, 0.06f, 0.10f, 0.34f}, Color{0.04f, 0.06f, 0.10f, 0.0f});
+        renderer_.draw_gradient_rect({area.x, area.y + area.h * 0.38f, area.w, area.h * 0.62f},
+                                     Color{0.05f, 0.07f, 0.12f, 0.0f}, Color{0.05f, 0.07f, 0.12f, 0.86f});
+
+        float title_y = area.y + area.h - 80.0f;
+        renderer_.draw_text(27.0f, title_y + 2.0f, sel->title, 25.0f, Color{0, 0, 0, 0.55f}, TextAlign::Left, true);
+        renderer_.draw_text(26.0f, title_y, sel->title, 25.0f, Color{1, 1, 1, 1}, TextAlign::Left, true);
+
+        float pill_y = area.y + area.h - 40.0f;
+        float px = 26.0f;
+
+        // 1. Real Cocoon Bottom-Left (i) [Sq] Info Pill (matching frame_000.png!)
+        Rect ipill{px, pill_y, 64.0f, 28.0f};
+        renderer_.draw_rect(ipill, Color{1, 1, 1, 0.94f}, 14.0f);
+        renderer_.draw_textured_rect({ipill.x + 8.0f, ipill.y + 6.0f, 16.0f, 16.0f},
+                                     get_icon("info"), Color::from_hex(0x1E2532));
+        renderer_.draw_rect({ipill.x + 29.0f, ipill.y + 5.0f, 27.0f, 18.0f}, Color::from_hex(0x1E2532), 9.0f);
+        renderer_.draw_text(ipill.x + 42.5f, ipill.y + 7.5f, "Sq", 10.5f, Color{1, 1, 1, 1}, TextAlign::Center, true);
+        px += ipill.w + 8.0f;
+
+        // 2. Platform pill with real ripped platform icon
+        std::string plat = platform_short_name(sel->platform);
+        float pw = renderer_.measure_text(plat, 12.0f, true) + 38.0f;
+        renderer_.draw_rect({px, pill_y, pw, 28.0f}, sel->accent_color.with_alpha(0.95f), 14.0f);
+        renderer_.draw_textured_rect({px + 9.0f, pill_y + 6.0f, 16.0f, 16.0f},
+                                     get_icon(platform_icon_name(sel->platform)), Color{1, 1, 1, 1});
+        renderer_.draw_text(px + 29.0f, pill_y + 7.0f, plat, 12.0f, Color{1, 1, 1, 1}, TextAlign::Left, true);
+        px += pw + 8.0f;
+
+        // 3. Playtime pill
+        std::string pt = format_playtime(sel->playtime_seconds);
+        float tw = renderer_.measure_text(pt, 12.0f, true) + 36.0f;
+        renderer_.draw_rect({px, pill_y, tw, 28.0f}, Color{0.08f, 0.11f, 0.18f, 0.72f}, 14.0f);
+        renderer_.draw_textured_rect({px + 9.0f, pill_y + 6.0f, 15.0f, 15.0f},
+                                     get_icon("clock"), Color::from_hex(0x7AB6FF));
+        renderer_.draw_text(px + 28.0f, pill_y + 7.0f, pt, 12.0f, Color{0.94f, 0.96f, 1.0f, 1.0f}, TextAlign::Left, true);
+        px += tw + 8.0f;
+
+        // 4. Trophies pill (when available)
+        if (sel->trophies_total > 0) {
+            std::string tr = std::to_string(sel->trophies_earned) + "/" + std::to_string(sel->trophies_total);
+            float trw = renderer_.measure_text(tr, 12.0f, true) + 36.0f;
+            renderer_.draw_rect({px, pill_y, trw, 28.0f}, Color{0.08f, 0.11f, 0.18f, 0.72f}, 14.0f);
+            renderer_.draw_textured_rect({px + 9.0f, pill_y + 6.0f, 15.0f, 15.0f},
+                                         get_icon("trophy"), pal.warning);
+            renderer_.draw_text(px + 28.0f, pill_y + 7.0f, tr, 12.0f, Color::from_hex(0xFFE0A8), TextAlign::Left, true);
+        }
+
+        // Bottom-right player backend badge
+        std::string runner = launch_backend_display_name(sel->backend);
+        float rw = renderer_.measure_text(runner, 11.5f, true) + 24.0f;
+        renderer_.draw_rect({area.x + area.w - 22.0f - rw, pill_y, rw, 28.0f}, Color{0.08f, 0.11f, 0.18f, 0.72f}, 14.0f);
+        renderer_.draw_text(area.x + area.w - 22.0f - rw * 0.5f, pill_y + 7.0f, runner, 11.5f,
+                            Color{0.88f, 0.92f, 0.98f, 1.0f}, TextAlign::Center, true);
+    }
+
+    // Crisp bottom divider rim separating Top Banner from Bottom Grid wallpaper
+    renderer_.draw_rect({area.x, area.y + area.h - 2.0f, area.w, 2.0f},
+                        pal.is_light ? Color{1.0f, 1.0f, 1.0f, 0.75f} : Color{1.0f, 1.0f, 1.0f, 0.16f});
+    renderer_.pop_clip();
 }
 
 void LauncherApp::render_grid_area(const ThemePalette& pal, Rect area) {
@@ -2039,10 +2354,10 @@ void LauncherApp::render_grid_area(const ThemePalette& pal, Rect area) {
     const int cur_page = session_.selected_index / per_page;
     session_.page_index = cur_page;
 
-    const float gap = (rows == 2) ? 20.0f : (rows == 3 ? 14.0f : 10.0f);
-    const float label_h = (rows <= 2) ? 20.0f : 0.0f;
-    const float page_dot_h = (total_pages > 1) ? 20.0f : 0.0f;
-    const float avail_h = area.h - page_dot_h - 8.0f;
+    const float gap = (rows == 2) ? 14.0f : (rows == 3 ? 12.0f : 9.0f);
+    const float label_h = (rows <= 2) ? 18.0f : 0.0f;
+    const float page_dot_h = (total_pages > 1) ? 18.0f : 0.0f;
+    const float avail_h = area.h - page_dot_h - 6.0f;
 
     // Enforce true 1:1 square Cocoon tiles!
     const float max_tile_w = (area.w - gap * (cols - 1)) / cols;
@@ -2052,7 +2367,7 @@ void LauncherApp::render_grid_area(const ThemePalette& pal, Rect area) {
     const float grid_w = cols * tile_sz + (cols - 1) * gap;
     const float grid_h = rows * (tile_sz + label_h) + (rows - 1) * gap;
     const float origin_x = area.x + (area.w - grid_w) * 0.5f;
-    const float origin_y = area.y + std::max(4.0f, (avail_h - grid_h) * 0.5f);
+    const float origin_y = area.y + std::max(2.0f, (avail_h - grid_h) * 0.5f);
 
     const int start_idx = cur_page * per_page;
     const int end_idx = std::min(total, start_idx + per_page);
@@ -2315,14 +2630,15 @@ void LauncherApp::render_one_row_docket(const ThemePalette& pal, Rect area) {
 }
 
 void LauncherApp::render_dock(const ThemePalette& pal) {
-    float y = settings_.dock_on_top ? 10.0f : (config::kScreenHeight - 64.0f);
+    float y = settings_.dock_on_top ? 10.0f : (config::kScreenHeight - 62.0f);
     Rect dock{config::kScreenWidth * 0.5f - 186.0f, y, 372.0f, 52.0f};
     draw_soft_shadow(dock, 26.0f, pal);
     renderer_.draw_glass_panel(dock, pal.pill_bg, pal.glass_rim, 26.0f, settings_.surface_material);
 
     static constexpr const char* kIcons[6] = {"apps", "search", "logpod", "picnic", "info", "settings"};
+    static constexpr const char* kPodUi[6] = {nullptr, nullptr, "pod_log", "pod_picnic", nullptr, "pod_settings"};
     static constexpr const char* kLabels[6] = {"Apps", "Search", "Log Pod", "Picnic", "Blur PoC", "Settings"};
-    static constexpr uint32_t kColors[6] = {0x22C993, 0x4A98FF, 0x2AD89A, 0xFF9838, 0x9C6CFF, 0x18B89A};
+    static constexpr uint32_t kColors[6] = {0x22C993, 0x4A98FF, 0x4A98FF, 0xFF6B8B, 0x9C6CFF, 0x22C993};
 
     float slot_w = dock.w / 6.0f;
     for (int i = 0; i < 6; ++i) {
@@ -2330,13 +2646,25 @@ void LauncherApp::render_dock(const ThemePalette& pal) {
         float cx = dock.x + i * slot_w + slot_w * 0.5f;
         float cy = dock.y + dock.h * 0.5f;
         Color icon_col = Color::from_hex(kColors[i]);
+        TextureId pod_tex = kPodUi[i] ? get_ui_texture(kPodUi[i]) : kInvalidTexture;
+
         if (sel) {
-            renderer_.draw_rect({cx - 24, cy - 20, 48, 40}, pal.accent_start, 16.0f);
-        } else {
-            renderer_.draw_rect({cx - 19, cy - 19, 38, 38}, icon_col.with_alpha(pal.is_light ? 0.14f : 0.22f), 14.0f);
+            renderer_.draw_rect({cx - 24.0f, cy - 21.0f, 48.0f, 42.0f}, pal.accent_start, 15.0f);
         }
-        renderer_.draw_textured_rect({cx - 12, cy - 12, 24, 24}, get_icon(kIcons[i]),
-                                     sel ? Color{1, 1, 1, 1} : icon_col);
+
+        if (pod_tex != kInvalidTexture) {
+            float psz = sel ? 34.0f : 36.0f;
+            Rect pr{cx - psz * 0.5f, cy - psz * 0.5f, psz, psz};
+            renderer_.draw_textured_rect(pr, pod_tex, {1, 1, 1, 1}, 10.0f);
+        } else {
+            if (!sel) {
+                renderer_.draw_rect({cx - 18.0f, cy - 18.0f, 36.0f, 36.0f},
+                                    icon_col.with_alpha(pal.is_light ? 0.16f : 0.24f), 12.0f);
+            }
+            renderer_.draw_textured_rect({cx - 11.5f, cy - 11.5f, 23.0f, 23.0f}, get_icon(kIcons[i]),
+                                         sel ? Color{1, 1, 1, 1} : icon_col);
+        }
+
         if (sel) {
             float tip_y = settings_.dock_on_top ? (dock.y + dock.h + 6.0f) : (dock.y - 24.0f);
             float tw = renderer_.measure_text(kLabels[i], 12.0f, true) + 20.0f;
@@ -2657,7 +2985,7 @@ void LauncherApp::render_settings_overlay(const ThemePalette& pal) {
         {"Dock Position", settings_.dock_on_top ? "Top of Screen" : "Bottom of Screen"},
         {"Game Tile Press Action", settings_.show_info_before_launch ? "Show Info First" : "Launch Directly"},
         {"Mock Mode (Fake Library + Sim Launch)", settings_.mock_mode ? "ON" : "OFF"},
-        {"UI Sound Effects (Placeholder WAV)", settings_.sound_enabled ? "ON" : "OFF"},
+        {"UI Sound Effects (Cocoon SFX)", settings_.sound_enabled ? "ON" : "OFF"},
         {"ROM Scan Settings & Directories (RetroFlow)", rom_scan_cfg_.adrenaline_partition + " | Confirm ->"},
         {"Open Blur Shader Proof-of-Concept", "Press Confirm ->"},
         {"Hardware & Launch Diagnostics (Checkpoint 1)", "Emulators & Plugins ->"},
