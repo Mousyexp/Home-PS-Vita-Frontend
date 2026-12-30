@@ -1,0 +1,22 @@
+# VitaSDK 2026.08+ reproducible C++20 build container for Cocoon Vita
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    VITASDK=/usr/local/vitasdk
+ENV PATH=$VITASDK/bin:$PATH
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential ca-certificates cmake curl git ninja-build \
+        python3 python3-pil bzip2 xz-utils zstd unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install VitaSDK 2026.08+ via vitasdk/vdpm and required static libraries
+RUN git clone --depth 1 https://github.com/vitasdk/vdpm /tmp/vdpm \
+    && /tmp/vdpm/bootstrap-vitasdk.sh --install-dir "$VITASDK" \
+    && VDPM_NONINTERACTIVE=1 "$VITASDK/bin/vdpm" install \
+        libvita2d freetype libpng libjpeg-turbo zlib \
+    && test -f "$VITASDK/arm-vita-eabi/lib/libvita2d.a" \
+    && rm -rf /tmp/vdpm "$VITASDK/var/cache/pacman/pkg"/*
+
+WORKDIR /src

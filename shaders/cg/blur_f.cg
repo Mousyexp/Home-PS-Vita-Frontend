@@ -1,0 +1,21 @@
+// PS Vita Cg fragment shader for the cached low-res Kawase blur proof-of-concept.
+// Matched 1:1 with shaders/glsl/blur.frag.
+// Compiled offline inside Vita3K via tools/compile_shaders.sh -> shaders/gxp/blur_f.gxp.
+
+float4 main(
+    float2 v_uv : TEXCOORD0,
+    uniform sampler2D u_tex : TEXUNIT0,
+    uniform float2 u_texel_size
+) : COLOR {
+    float2 h = u_texel_size;
+    float4 sum = tex2D(u_tex, v_uv) * 4.0f;
+    sum += tex2D(u_tex, v_uv + float2(-h.x, -h.y));
+    sum += tex2D(u_tex, v_uv + float2( h.x, -h.y));
+    sum += tex2D(u_tex, v_uv + float2(-h.x,  h.y));
+    sum += tex2D(u_tex, v_uv + float2( h.x,  h.y));
+    sum += tex2D(u_tex, v_uv + float2(-h.x * 2.0f, 0.0f)) * 0.5f;
+    sum += tex2D(u_tex, v_uv + float2( h.x * 2.0f, 0.0f)) * 0.5f;
+    sum += tex2D(u_tex, v_uv + float2(0.0f, -h.y * 2.0f)) * 0.5f;
+    sum += tex2D(u_tex, v_uv + float2(0.0f,  h.y * 2.0f)) * 0.5f;
+    return sum * 0.1f;
+}

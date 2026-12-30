@@ -1,0 +1,33 @@
+# Build outputs
+build/
+build-*/
+out/
+*.o
+*.a
+*.elf
+*.velf
+*.self
+*.vpk
+*.log
+
+# Never commit Sony proprietary modules or kernel/user plugins
+*.suprx
+*.skprx
+*libshacccg*
+*shacccg*
+
+# Never commit Android APKs or ripped proprietary assets
+*.apk
+*.dex
+*.arsc
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+
+# Local preview/test artifacts
+preview-shots/
+vita3k-test/
