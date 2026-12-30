@@ -268,8 +268,10 @@ std::string VitaPlatform::installed_runners_summary() {
         {"PSPEMUCFW", "Adrenaline"},
         {"RETROVITA", "RetroArch"},
         {"EMU4VPLUS", "Emu4Vita++"},
-        {"DEDALUSX64", "DaedalusX64"},
-        {"FLYCAST00", "Flycast"},
+        {"DEDALOX64", "DaedalusX64"},
+        {"FLYCASTDC", "Flycast"},
+        {"DSVITA000", "DSVita"},
+        {"FAKE00008", "FAKE-08"},
     };
     std::string list;
     for (const auto& r : kRunners) {
@@ -323,34 +325,24 @@ LaunchResult VitaPlatform::launch_game(const GameItem& item, bool mock_mode) {
     if (mock_mode || item.backend == LaunchBackend::MockSimulated) {
         r.ok = true;
         r.simulated = true;
-        r.uri_or_command = (item.backend == LaunchBackend::RetroArch)
-            ? build_retroarch_uri(item.core_name, item.rom_path)
-            : build_vita_app_uri(item.title_id);
+        r.uri_or_command = build_game_launch_uri(item);
         r.message = "Mock launch: " + item.title;
         return r;
     }
 
-    std::string uri;
+    std::string uri = build_game_launch_uri(item);
     std::string target_tid = item.title_id;
 
     switch (item.backend) {
-        case LaunchBackend::VitaApp:
-        case LaunchBackend::AdrenalineBubble:
-            uri = build_vita_app_uri(item.title_id);
-            break;
-        case LaunchBackend::RetroArch:
-            target_tid = "RETROVITA";
-            uri = build_retroarch_uri(item.core_name, item.rom_path);
-            break;
-        case LaunchBackend::Emu4VitaPlus:
-            target_tid = "EMU4VPLUS";
-            uri = build_emu4vita_uri(item.core_name, item.rom_path);
-            break;
+        case LaunchBackend::RetroArch:   target_tid = "RETROVITA"; break;
+        case LaunchBackend::Emu4VitaPlus: target_tid = "EMU4VPLUS"; break;
+        case LaunchBackend::DaedalusX64: target_tid = "DEDALOX64"; break;
+        case LaunchBackend::Flycast:     target_tid = "FLYCASTDC"; break;
+        case LaunchBackend::DSVita:      target_tid = "DSVITA000"; break;
+        case LaunchBackend::Fake08:      target_tid = "FAKE00008"; break;
         case LaunchBackend::AdrenalineAutorun:
-            // Write target path for an Adrenaline autorun helper & launch Adrenaline (PSPEMUCFW)
             target_tid = "PSPEMUCFW";
             write_small_file("ux0:pspemu/PSP/GAME/BOOT/target_path.txt", item.rom_path);
-            uri = build_vita_app_uri("PSPEMUCFW");
             break;
         default:
             break;
@@ -386,7 +378,7 @@ LaunchResult VitaPlatform::launch_game(const GameItem& item, bool mock_mode) {
     }
     r.ok = false;
     char buf[96]{};
-    std::snprintf(buf, sizeof(buf), "Launch failed (0x%08X) — enable Mock Mode in Vita3K", static_cast<unsigned>(rc));
+    std::snprintf(buf, sizeof(buf), "Launch failed (0x%08X) - enable Mock Mode in Vita3K", static_cast<unsigned>(rc));
     r.message = buf;
     return r;
 }

@@ -11,6 +11,7 @@
 #include "data/player_overrides.hpp"
 #include "data/presets.hpp"
 #include "data/psp_media.hpp"
+#include "data/rom_scanner.hpp"
 #include "data/sfo_parser.hpp"
 #include "data/state_store.hpp"
 #include "platform/return_plugins.hpp"
@@ -392,7 +393,78 @@ int main() {
     auto f_none = filter_game_items(test_lib.games, "orbit", static_cast<int>(PlatformKind::Ps1));
     CHECK(f_none.empty());
 
+    // 13. RetroFlow-grade No-Intro ROM filename cleaning & exclusion filtering
+    auto c1 = clean_rom_filename("Metroid Fusion (USA) (Rev 1) [!].gba");
+    CHECK(c1.stem_no_ext == "Metroid Fusion (USA) (Rev 1) [!]");
+    CHECK(c1.display_title == "Metroid Fusion");
+    CHECK(c1.region_tag == "USA, Rev 1");
+
+    auto c2 = clean_rom_filename("celeste_classic.p8.png");
+    CHECK(c2.stem_no_ext == "celeste_classic");
+    CHECK(c2.display_title == "celeste_classic");
+
+    CHECK(is_excluded_rom_file(".DS_Store"));
+    CHECK(is_excluded_rom_file("._Metroid.gba"));
+    CHECK(is_excluded_rom_file("Thumbs.db"));
+    CHECK(is_excluded_rom_file("Metroid.sav"));
+    CHECK(is_excluded_rom_file("Chrono.srm"));
+    CHECK(is_excluded_rom_file("gba_bios.bin"));
+    CHECK(is_excluded_rom_file("cover.png"));
+    CHECK(!is_excluded_rom_file("bioship.zip"));       // Bio-Ship Paladin exception
+    CHECK(!is_excluded_rom_file("celeste.p8.png"));    // PICO-8 cart exception
+    CHECK(!is_excluded_rom_file("Metroid (USA).gba"));
+
+    // 14. Recursive ROM directory scan (.bin/.cue dedupe), art auto-matching & rom_dirs.ini persistence
+    std::string roms_dir = tmp_dir + "/roms_ps1";
+    std::filesystem::create_directories(roms_dir + "/FF7");
+    std::ofstream(roms_dir + "/FF7/Final Fantasy VII (USA).cue") << "FILE";
+    std::ofstream(roms_dir + "/FF7/Final Fantasy VII (USA).bin") << "BIN";
+    std::ofstream(roms_dir + "/FF7/Final Fantasy VII (USA).mcr") << "SAVE";
+    std::ofstream(roms_dir + "/scph1001_bios.bin") << "BIOS";
+    std::ofstream(roms_dir + "/Symphony (USA).chd") << "CHD";
+
+    auto scanned = scan_rom_directory(roms_dir, 1, {".chd", ".cue", ".bin"});
+    CHECK(scanned.size() == 2);  // .cue + .chd only (.bin skipped due to .cue, .mcr & bios excluded)
+    CHECK(scanned[0].filename == "Final Fantasy VII (USA).cue");
+    CHECK(scanned[0].in_subfolder == true);
+    CHECK(scanned[1].filename == "Symphony (USA).chd");
+
+    std::string art_dir = tmp_dir + "/rf_covers";
+    std::filesystem::create_directories(art_dir);
+    std::ofstream(art_dir + "/Final Fantasy VII.png") << "PNG";
+    std::string matched_art = find_matching_art({art_dir}, "Final Fantasy VII (USA)", "Final Fantasy VII", "");
+    CHECK(matched_art == art_dir + "/Final Fantasy VII.png");
+
+    RomScanConfig rcfg;
+    rcfg.adrenaline_partition = "uma0:";
+    rcfg.scan_retroflow_dirs = false;
+    rcfg.scan_retroarch_playlists = true;
+    rcfg.custom_rom_dirs[static_cast<int>(PlatformKind::Gba)] = "uma0:roms/gba";
+    CHECK(save_rom_scan_config(tmp_dir, rcfg));
+    auto loaded_rcfg = load_rom_scan_config(tmp_dir);
+    CHECK(loaded_rcfg.adrenaline_partition == "uma0:");
+    CHECK(loaded_rcfg.scan_retroflow_dirs == false);
+    CHECK(loaded_rcfg.scan_retroarch_playlists == true);
+    CHECK(loaded_rcfg.custom_rom_dirs[static_cast<int>(PlatformKind::Gba)] == "uma0:roms/gba");
+
+    // 15. Standalone Vita emulator URIs (DaedalusX64/Flycast/DSVita/FAKE-08) & Emu4Vita++ No-Intro encoding
+    CHECK(build_standalone_emu_uri(LaunchBackend::DaedalusX64, "ux0:roms/n64/Zelda.z64") ==
+          "psgm:play?titleid=DEDALOX64&param=ux0:roms/n64/Zelda.z64");
+    CHECK(build_standalone_emu_uri(LaunchBackend::Flycast, "ux0:roms/dc/Crazy.cdi") ==
+          "psgm:play?titleid=FLYCASTDC&param=ux0:roms/dc/Crazy.cdi");
+    CHECK(build_standalone_emu_uri(LaunchBackend::DSVita, "ux0:data/dsvita/Mario.nds") ==
+          "psgm:play?titleid=DSVITA000&param=ux0:data/dsvita/Mario.nds");
+    CHECK(build_standalone_emu_uri(LaunchBackend::Fake08, "ux0:data/fake08/celeste.p8.png") ==
+          "psgm:play?titleid=FAKE00008&param=ux0:data/fake08/celeste.p8.png");
+    CHECK(build_emu4vita_uri("eboot_chimerasnes", "ux0:roms/snes/Chrono (USA).sfc") ==
+          "psgm:play?titleid=EMU4VPLUS&core=chimerasnes&rom=ux0:roms/snes/Chrono%20%28USA%29.sfc");
+
+    auto snes_choices = available_players_for_platform(PlatformKind::Snes);
+    CHECK(snes_choices.size() >= 3 && snes_choices[1].core_name == "chimerasnes");
+    auto n64_choices = available_players_for_platform(PlatformKind::N64);
+    CHECK(n64_choices.size() >= 2 && n64_choices[0].backend == LaunchBackend::DaedalusX64);
+
     std::filesystem::remove_all(tmp_dir);
-    std::printf("ALL 12 COCOON CORE UNIT TEST SUITES PASSED!\n");
+    std::printf("ALL 15 COCOON CORE UNIT TEST SUITES PASSED!\n");
     return 0;
 }

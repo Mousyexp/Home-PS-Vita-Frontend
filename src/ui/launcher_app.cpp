@@ -135,7 +135,7 @@ bool LauncherApp::init(const StartupOptions& opts) {
     }
     if (opts.start_in_blur_poc) {
         overlay_ = AppOverlay::BlurPoc;
-    } else if (opts.force_overlay >= 0 && opts.force_overlay <= 13) {
+    } else if (opts.force_overlay >= 0 && opts.force_overlay <= 14) {
         overlay_ = static_cast<AppOverlay>(opts.force_overlay);
         if (overlay_ == AppOverlay::GameInfo) {
             game_info_tabs_open_ = true;
@@ -151,6 +151,7 @@ bool LauncherApp::init(const StartupOptions& opts) {
     presets_ = load_home_presets(platform_.data_root());
     player_overrides_ = load_player_overrides(platform_.data_root());
     custom_folders_ = load_custom_folders(platform_.data_root());
+    rom_scan_cfg_ = load_rom_scan_config(platform_.data_root());
     library_ = scan_library(platform_.asset_root(), platform_.data_root(), settings_.mock_mode);
     apply_player_overrides(library_, player_overrides_);
     merge_custom_folders_into_library();
@@ -398,6 +399,7 @@ bool LauncherApp::tick_and_render(float dt_sec) {
             case AppOverlay::QuickSettings:   render_quick_settings(pal); break;
             case AppOverlay::Search:          render_search_overlay(pal); break;
             case AppOverlay::PlayerPicker:    render_player_picker(pal); break;
+            case AppOverlay::ScanSettings:    render_scan_settings(pal); break;
             default: break;
         }
     }
@@ -436,6 +438,7 @@ void LauncherApp::handle_input(const InputState& in, float dt_sec) {
         case AppOverlay::QuickSettings: handle_quick_settings_input(in); break;
         case AppOverlay::Search:        handle_search_input(in); break;
         case AppOverlay::PlayerPicker:  handle_player_picker_input(in); break;
+        case AppOverlay::ScanSettings:  handle_scan_settings_input(in); break;
         default: break;
     }
 }
@@ -855,7 +858,7 @@ void LauncherApp::handle_item_menu_input(const InputState& in) {
 }
 
 void LauncherApp::handle_settings_input(const InputState& in) {
-    constexpr int kRows = 12;
+    constexpr int kRows = 13;
     if (has_action(in.pressed, Action::Cancel)) {
         persist_state();
         overlay_ = AppOverlay::None;
@@ -934,6 +937,10 @@ void LauncherApp::handle_settings_input(const InputState& in) {
             platform_.set_sound_enabled(settings_.sound_enabled);
             break;
         case 11:
+            scan_cursor_ = 0;
+            overlay_ = AppOverlay::ScanSettings;
+            break;
+        case 12:
             overlay_ = AppOverlay::BlurPoc;
             break;
     }
@@ -1233,6 +1240,90 @@ void LauncherApp::handle_player_picker_input(const InputState& in) {
         overlay_ = AppOverlay::None;
         platform_.play_sfx("select");
         toast_msg_ = "Player set: " + pick.label;
+        toast_timer_ = 2.4f;
+    }
+}
+
+void LauncherApp::handle_scan_settings_input(const InputState& in) {
+    static constexpr PlatformKind kEditableSystems[5] = {
+        PlatformKind::Ps1,
+        PlatformKind::Gba,
+        PlatformKind::Snes,
+        PlatformKind::N64,
+        PlatformKind::Nds,
+    };
+    constexpr int kRows = 9;
+
+    if (has_action(in.pressed, Action::Cancel)) {
+        save_rom_scan_config(platform_.data_root(), rom_scan_cfg_);
+        overlay_ = AppOverlay::Settings;
+        platform_.play_sfx("back");
+        return;
+    }
+    if (has_action(in.pressed, Action::Up)) {
+        scan_cursor_ = (scan_cursor_ + kRows - 1) % kRows;
+        platform_.play_sfx("navigate");
+    } else if (has_action(in.pressed, Action::Down)) {
+        scan_cursor_ = (scan_cursor_ + 1) % kRows;
+        platform_.play_sfx("navigate");
+    }
+
+    if (has_action(in.pressed, Action::Menu) && scan_cursor_ >= 3 && scan_cursor_ <= 7) {
+        int pk = static_cast<int>(kEditableSystems[scan_cursor_ - 3]);
+        rom_scan_cfg_.custom_rom_dirs.erase(pk);
+        save_rom_scan_config(platform_.data_root(), rom_scan_cfg_);
+        platform_.play_sfx("back");
+        toast_msg_ = "Reset ROM directory to Auto (RetroFlow + ux0:roms)";
+        toast_timer_ = 2.2f;
+        return;
+    }
+
+    int delta = 0;
+    if (has_action(in.pressed, Action::Left)) delta = -1;
+    else if (has_action(in.pressed, Action::Right) || has_action(in.pressed, Action::Confirm)) delta = 1;
+    if (delta == 0) return;
+
+    platform_.play_sfx("toggle");
+    if (scan_cursor_ == 0) {
+        const auto& parts = supported_vita_partitions();
+        int idx = 0;
+        for (size_t i = 0; i < parts.size(); ++i) {
+            if (parts[i] == rom_scan_cfg_.adrenaline_partition) { idx = static_cast<int>(i); break; }
+        }
+        idx = (idx + static_cast<int>(parts.size()) + delta) % static_cast<int>(parts.size());
+        rom_scan_cfg_.adrenaline_partition = parts[static_cast<size_t>(idx)];
+        save_rom_scan_config(platform_.data_root(), rom_scan_cfg_);
+    } else if (scan_cursor_ == 1) {
+        rom_scan_cfg_.scan_retroflow_dirs = !rom_scan_cfg_.scan_retroflow_dirs;
+        save_rom_scan_config(platform_.data_root(), rom_scan_cfg_);
+    } else if (scan_cursor_ == 2) {
+        rom_scan_cfg_.scan_retroarch_playlists = !rom_scan_cfg_.scan_retroarch_playlists;
+        save_rom_scan_config(platform_.data_root(), rom_scan_cfg_);
+    } else if (scan_cursor_ >= 3 && scan_cursor_ <= 7) {
+        if (has_action(in.pressed, Action::Confirm)) {
+            PlatformKind p = kEditableSystems[scan_cursor_ - 3];
+            int pk = static_cast<int>(p);
+            std::string cur = rom_scan_cfg_.custom_rom_dirs.count(pk) ? rom_scan_cfg_.custom_rom_dirs[pk] : "ux0:roms/";
+            std::string edited;
+            if (platform_.prompt_text_input(std::string(platform_short_name(p)) + " ROM Folder", cur, edited)) {
+                if (edited.empty()) rom_scan_cfg_.custom_rom_dirs.erase(pk);
+                else rom_scan_cfg_.custom_rom_dirs[pk] = edited;
+                save_rom_scan_config(platform_.data_root(), rom_scan_cfg_);
+                toast_msg_ = "Saved " + std::string(platform_short_name(p)) + " ROM path";
+                toast_timer_ = 2.2f;
+            } else {
+                toast_msg_ = "Edit rom_dirs.ini on Desktop (Vita opens OSK here)";
+                toast_timer_ = 2.2f;
+            }
+        }
+    } else if (scan_cursor_ == 8 && has_action(in.pressed, Action::Confirm)) {
+        save_rom_scan_config(platform_.data_root(), rom_scan_cfg_);
+        library_ = scan_library(platform_.asset_root(), platform_.data_root(), settings_.mock_mode);
+        apply_player_overrides(library_, player_overrides_);
+        merge_custom_folders_into_library();
+        rebuild_active_list();
+        overlay_ = AppOverlay::None;
+        toast_msg_ = "Rescanned library (" + std::to_string(library_.games.size()) + " titles)";
         toast_timer_ = 2.4f;
     }
 }
@@ -1990,16 +2081,17 @@ void LauncherApp::render_settings_overlay(const ThemePalette& pal) {
         {"Game Tile Press Action", settings_.show_info_before_launch ? "Show Info First" : "Launch Directly"},
         {"Mock Mode (Fake Library + Sim Launch)", settings_.mock_mode ? "ON" : "OFF"},
         {"UI Sound Effects (Placeholder WAV)", settings_.sound_enabled ? "ON" : "OFF"},
+        {"ROM Scan Settings & Directories (RetroFlow)", rom_scan_cfg_.adrenaline_partition + " | Confirm ->"},
         {"Open Blur Shader Proof-of-Concept", "Press Confirm ->"},
     };
 
     for (size_t i = 0; i < rows.size(); ++i) {
         bool sel = (static_cast<int>(i) == settings_cursor_);
-        Rect r{panel.x + 22, panel.y + 52 + static_cast<float>(i) * 31.0f, panel.w - 44, 28};
-        if (sel) renderer_.draw_rect(r, pal.accent_start.with_alpha(0.88f), 10.0f);
-        renderer_.draw_text(r.x + 14, r.y + 5, rows[i].label, 13.0f,
+        Rect r{panel.x + 22, panel.y + 48 + static_cast<float>(i) * 29.5f, panel.w - 44, 26};
+        if (sel) renderer_.draw_rect(r, pal.accent_start.with_alpha(0.88f), 9.0f);
+        renderer_.draw_text(r.x + 14, r.y + 4.5f, rows[i].label, 12.5f,
                             sel ? Color{1, 1, 1, 1} : pal.text_primary, TextAlign::Left, sel);
-        renderer_.draw_text(r.x + r.w - 14, r.y + 5, rows[i].value, 13.0f,
+        renderer_.draw_text(r.x + r.w - 14, r.y + 4.5f, rows[i].value, 12.5f,
                             sel ? Color{1, 1, 1, 1} : pal.accent_end, TextAlign::Right, sel);
     }
 
@@ -2312,6 +2404,51 @@ void LauncherApp::render_player_picker(const ThemePalette& pal) {
 
     renderer_.draw_text(panel.x + 24, panel.y + panel.h - 28,
                         "Persisted per-game to players.ini   |   Confirm: Apply   |   Cancel: Back",
+                        12.0f, pal.text_secondary);
+}
+
+void LauncherApp::render_scan_settings(const ThemePalette& pal) {
+    renderer_.draw_rect({0, 0, 960, 544}, Color{0, 0, 0, 0.54f});
+    Rect panel{68, 36, 824, 472};
+    renderer_.draw_glass_panel(panel, pal.glass_tint, pal.glass_rim, 22.0f, settings_.surface_material);
+
+    renderer_.draw_text(panel.x + 26, panel.y + 18, "ROM Scan Settings & Directories",
+                        20.0f, pal.text_primary, TextAlign::Left, true);
+    renderer_.draw_text(panel.x + panel.w - 26, panel.y + 22,
+                        "Saved to rom_dirs.ini", 12.0f, pal.text_secondary, TextAlign::Right);
+
+    auto dir_label = [&](PlatformKind p, const char* fallback) -> std::string {
+        auto it = rom_scan_cfg_.custom_rom_dirs.find(static_cast<int>(p));
+        if (it != rom_scan_cfg_.custom_rom_dirs.end() && !it->second.empty()) return it->second;
+        return std::string("Auto (") + fallback + ")";
+    };
+
+    struct SRow { std::string label; std::string val; };
+    std::vector<SRow> rows = {
+        {"Adrenaline Partition (PSP / PS1)", rom_scan_cfg_.adrenaline_partition + "pspemu/"},
+        {"Auto-Import RetroFlow ROMs, Covers & BGs", rom_scan_cfg_.scan_retroflow_dirs ? "ON (ux0:data/RetroFlow/)" : "OFF"},
+        {"Scan RetroArch .lpl Playlists (Deduplicated)", rom_scan_cfg_.scan_retroarch_playlists ? "ON" : "OFF"},
+        {"PS1 ROM Folder (CHD/PBP/CUE/M3U)", dir_label(PlatformKind::Ps1, "RetroFlow + ux0:roms/ps1")},
+        {"GBA ROM Folder (GBA/ZIP/7Z)", dir_label(PlatformKind::Gba, "RetroFlow + ux0:roms/gba")},
+        {"SNES ROM Folder (SFC/SMC/ZIP)", dir_label(PlatformKind::Snes, "RetroFlow + ux0:roms/snes")},
+        {"N64 ROM Folder (DaedalusX64)", dir_label(PlatformKind::N64, "RetroFlow + DaedalusX64/Roms")},
+        {"NDS ROM Folder (DSVita)", dir_label(PlatformKind::Nds, "RetroFlow + ux0:data/dsvita")},
+        {"Rescan Full Library Now", "Press Confirm ->"},
+    };
+
+    for (size_t i = 0; i < rows.size(); ++i) {
+        bool sel = (static_cast<int>(i) == scan_cursor_);
+        Rect r{panel.x + 22, panel.y + 56 + static_cast<float>(i) * 39.0f, panel.w - 44, 34};
+        if (sel) renderer_.draw_rect(r, (i == 8) ? pal.success : pal.accent_start.with_alpha(0.90f), 10.0f);
+        else renderer_.draw_rect(r, pal.tile_bg, 10.0f);
+        renderer_.draw_text(r.x + 14, r.y + 8, rows[i].label, 13.0f,
+                            sel ? Color{1, 1, 1, 1} : pal.text_primary, TextAlign::Left, sel);
+        renderer_.draw_text(r.x + r.w - 14, r.y + 8, rows[i].val, 12.5f,
+                            sel ? Color{1, 1, 1, 1} : pal.accent_end, TextAlign::Right, sel);
+    }
+
+    renderer_.draw_text(panel.x + 26, panel.y + panel.h - 28,
+                        "Confirm / Left-Right: Edit   |   Triangle: Reset Dir to Auto   |   Cancel: Back to Settings",
                         12.0f, pal.text_secondary);
 }
 

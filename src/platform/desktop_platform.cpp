@@ -179,19 +179,10 @@ LaunchResult DesktopPlatform::launch_game(const GameItem& item, bool /*mock_mode
     LaunchResult r;
     r.ok = true;
     r.simulated = true;
-    switch (item.backend) {
-        case LaunchBackend::VitaApp:
-            r.uri_or_command = build_vita_app_uri(item.title_id);
-            break;
-        case LaunchBackend::RetroArch:
-            r.uri_or_command = build_retroarch_uri(item.core_name, item.rom_path);
-            break;
-        case LaunchBackend::Emu4VitaPlus:
-            r.uri_or_command = build_emu4vita_uri(item.core_name, item.rom_path);
-            break;
-        default:
-            r.uri_or_command = "adrenaline://autorun?path=" + item.rom_path;
-            break;
+    if (item.backend == LaunchBackend::AdrenalineAutorun) {
+        r.uri_or_command = "adrenaline://autorun?path=" + item.rom_path;
+    } else {
+        r.uri_or_command = build_game_launch_uri(item);
     }
     r.message = "Simulated launch (" + r.uri_or_command + ")";
     return r;

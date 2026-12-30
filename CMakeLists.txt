@@ -32,6 +32,7 @@ set(CORE_SOURCES
   src/data/presets.cpp
   src/data/player_overrides.cpp
   src/data/custom_folders.cpp
+  src/data/rom_scanner.cpp
   src/data/library.cpp
   src/theme/theme_loader.cpp
   src/platform/return_plugins.cpp
@@ -150,6 +151,7 @@ else()
     src/data/presets.cpp
     src/data/player_overrides.cpp
     src/data/custom_folders.cpp
+    src/data/rom_scanner.cpp
     src/data/library.cpp
     src/theme/theme_loader.cpp
     src/platform/return_plugins.cpp

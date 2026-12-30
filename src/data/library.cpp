@@ -6,9 +6,11 @@
 #include <fstream>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "core/config.hpp"
 #include "data/psp_media.hpp"
+#include "data/rom_scanner.hpp"
 #include "data/sfo_parser.hpp"
 
 #ifdef __vita__
@@ -72,8 +74,14 @@ void rebuild_smart_folders(LibraryData& lib, const std::string& asset_root) {
         {"smart_psp",       "PSP",       PlatformKind::Psp, Color::from_hex(0x7B8BB2), "psp", "psp_slate"},
         {"smart_ps1",       "PS1",       PlatformKind::Ps1, Color::from_hex(0xE68A4C), "ps1", "ps1_amber"},
         {"smart_gba",       "GBA",       PlatformKind::Gba, Color::from_hex(0x9E6CF2), "gba", "gba_violet"},
+        {"smart_gbgbc",     "GB/GBC",    PlatformKind::GbGbc, Color::from_hex(0x7B6CE8), "gba", "gba_violet"},
         {"smart_snes",      "SNES",      PlatformKind::Snes, Color::from_hex(0xE6648A), "snes", "snes_coral"},
         {"smart_nes",       "NES",       PlatformKind::Nes, Color::from_hex(0x48C2A8), "nes", "nes_mint"},
+        {"smart_n64",       "N64",       PlatformKind::N64, Color::from_hex(0xE6B84C), "n64", "n64_gold"},
+        {"smart_genesis",   "Genesis",   PlatformKind::Genesis, Color::from_hex(0x4F8EF7), "gamepad", "vita_blue"},
+        {"smart_nds",       "NDS",       PlatformKind::Nds, Color::from_hex(0x6D82B8), "gamepad", "psp_slate"},
+        {"smart_dreamcast", "Dreamcast", PlatformKind::Dreamcast, Color::from_hex(0xE6784C), "gamepad", "ps1_amber"},
+        {"smart_pico8",     "PICO-8",    PlatformKind::Pico8, Color::from_hex(0xF26A8D), "gamepad", "snes_coral"},
     };
 
     for (const auto& d : defs) {
@@ -128,6 +136,9 @@ PlatformKind infer_platform_from_db(const std::string& db_name, const std::strin
     std::string l = to_lower_str(db_name + " " + file_path);
     if (l.find("game boy advance") != std::string::npos || l.find(".gba") != std::string::npos)
         return PlatformKind::Gba;
+    if (l.find("game boy") != std::string::npos || l.find(".gbc") != std::string::npos ||
+        l.find(".gb") != std::string::npos)
+        return PlatformKind::GbGbc;
     if (l.find("super nintendo") != std::string::npos || l.find(".sfc") != std::string::npos ||
         l.find(".smc") != std::string::npos)
         return PlatformKind::Snes;
@@ -136,6 +147,9 @@ PlatformKind infer_platform_from_db(const std::string& db_name, const std::strin
     if (l.find("nintendo 64") != std::string::npos || l.find(".n64") != std::string::npos ||
         l.find(".z64") != std::string::npos)
         return PlatformKind::N64;
+    if (l.find("mega drive") != std::string::npos || l.find("genesis") != std::string::npos ||
+        l.find(".md") != std::string::npos || l.find(".gen") != std::string::npos)
+        return PlatformKind::Genesis;
     if (l.find("playstation") != std::string::npos || l.find(".chd") != std::string::npos ||
         l.find(".cue") != std::string::npos)
         return PlatformKind::Ps1;
@@ -212,30 +226,40 @@ LibraryData build_mock_library(const std::string& asset_root) {
         "PS1 EBOOT.PBP placeholder testing PARAM.SFO extraction and Adrenaline PSX launching.",
         52900, 0, 0, true, true);
     add("PS1:SCUS94163", "Tactical Espionage", PlatformKind::Ps1, LaunchBackend::RetroArch,
-        "RETROVITA", "ux0:roms/psx/TacticalEspionage.chd", "pcsx_rearmed_libretro", "ps1_amber",
-        Color::from_hex(0xD97B3E), "1998", "Stealth Action",
-        "PS1 CHD placeholder routed through RetroArch pcsx_rearmed_libretro.",
+        "RETROVITA", "ux0:data/RetroFlow/ROMS/Sony - PlayStation - RetroArch/Tactical Espionage (USA).chd",
+        "pcsx_rearmed_libretro", "ps1_amber", Color::from_hex(0xD97B3E), "1998", "Stealth Action",
+        "PS1 CHD placeholder routed through RetroArch pcsx_rearmed_libretro or Emu4Vita++.",
         22100, 0, 0, false, false);
     add("GBA:fusion", "Metroid Orbit", PlatformKind::Gba, LaunchBackend::RetroArch,
-        "RETROVITA", "ux0:roms/gba/MetroidOrbit.gba", "gpsp_libretro", "gba_violet",
-        Color::from_hex(0x9E6CF2), "2002", "Action Exploration",
-        "GBA ROM placeholder launched via RetroArch gpsp_libretro URI.",
+        "RETROVITA", "ux0:data/RetroFlow/ROMS/Nintendo - Game Boy Advance/Metroid Orbit (USA).gba",
+        "gpsp_libretro", "gba_violet", Color::from_hex(0x9E6CF2), "2002", "Action Exploration",
+        "GBA ROM placeholder launched via RetroArch gpsp_libretro or Emu4Vita++ URI.",
         27300, 22, 30, true, false);
-    add("GBA:minish", "Cap of Seasons", PlatformKind::Gba, LaunchBackend::RetroArch,
-        "RETROVITA", "ux0:roms/gba/CapOfSeasons.gba", "gpsp_libretro", "gba_violet",
+    add("GBA:minish", "Cap of Seasons", PlatformKind::Gba, LaunchBackend::Emu4VitaPlus,
+        "EMU4VPLUS", "ux0:roms/gba/Cap of Seasons (USA).gba", "gpsp", "gba_violet",
         Color::from_hex(0x8857DB), "2004", "Action RPG",
-        "GBA adventure placeholder showcasing smart folder grouping and favorites.",
+        "GBA adventure placeholder showcasing Emu4Vita++ URI encoding and smart folders.",
         18600, 14, 25, false, false);
     add("SNES:chrono", "Chrono Epoch", PlatformKind::Snes, LaunchBackend::RetroArch,
-        "RETROVITA", "ux0:roms/snes/ChronoEpoch.sfc", "snes9x2005_libretro", "snes_coral",
+        "RETROVITA", "ux0:roms/snes/Chrono Epoch (USA).sfc", "snes9x2005_libretro", "snes_coral",
         Color::from_hex(0xE6648A), "1995", "Classic JRPG",
-        "SNES classic placeholder routed to snes9x2005_libretro.",
+        "SNES classic placeholder routed to snes9x2005_libretro or Emu4Vita++ Chimera SNES.",
         61400, 40, 40, true, true);
     add("NES:stars", "Starlight Knight", PlatformKind::Nes, LaunchBackend::RetroArch,
-        "RETROVITA", "ux0:roms/nes/StarlightKnight.nes", "fceumm_libretro", "nes_mint",
+        "RETROVITA", "ux0:roms/nes/Starlight Knight (USA).nes", "fceumm_libretro", "nes_mint",
         Color::from_hex(0x48C2A8), "1990", "Platformer",
-        "8-bit NES placeholder routed to fceumm_libretro.",
+        "8-bit NES placeholder routed to fceumm_libretro or Emu4Vita++ Nestopia.",
         7900, 8, 12, false, false);
+    add("N64:ocarina", "Starfox Horizon 64", PlatformKind::N64, LaunchBackend::DaedalusX64,
+        "DEDALOX64", "ux0:data/RetroFlow/ROMS/Nintendo - Nintendo 64/Starfox Horizon (USA).z64",
+        "", "n64_gold", Color::from_hex(0xE6B84C), "1997", "3D Rail Shooter",
+        "N64 ROM placeholder launched directly via DaedalusX64 (DEDALOX64).",
+        12400, 0, 0, false, false);
+    add("NDS:chronods", "Phantom Hourglass DS", PlatformKind::Nds, LaunchBackend::DSVita,
+        "DSVITA000", "ux0:data/dsvita/Phantom Hourglass (USA).nds",
+        "", "psp_slate", Color::from_hex(0x6D82B8), "2007", "Action Adventure",
+        "NDS ROM placeholder launched directly via DSVita (DSVITA000).",
+        9200, 0, 0, false, false);
 
     rebuild_smart_folders(lib, asset_root);
     return lib;
@@ -253,11 +277,15 @@ LibraryData scan_library(const std::string& asset_root, const std::string& data_
     LibraryData lib;
     lib.using_mock_data = false;
     const std::string psp_cache = data_root + "/cache/psp";
+    const RomScanConfig scan_cfg = load_rom_scan_config(data_root);
+    const std::string adr_part = scan_cfg.adrenaline_partition.empty() ? "ux0:" : scan_cfg.adrenaline_partition;
 
     auto file_exists = [](const std::string& p) -> bool {
         SceIoStat st{};
         return sceIoGetstat(p.c_str(), &st) >= 0;
     };
+
+    std::unordered_set<std::string> seen_rom_paths;
 
     // 1. Scan installed PS Vita apps / homebrew / cartridges across ux0:app, ur0:app, gro0:app
     const char* app_roots[] = {"ux0:app", "ur0:app", "gro0:app"};
@@ -291,9 +319,13 @@ LibraryData scan_library(const std::string& asset_root, const std::string& data_
 
             std::string icon0 = app_dir + "/sce_sys/icon0.png";
             std::string bg0 = app_dir + "/sce_sys/livearea/contents/bg.png";
-            g.cover_path = file_exists(icon0)
-                ? icon0
-                : (asset_root + (retail ? "/placeholders/cover_vita_blue.png" : "/placeholders/cover_nes_mint.png"));
+            std::string custom_cov = find_matching_art(
+                {data_root + "/covers/vita", data_root + "/covers",
+                 scan_cfg.scan_retroflow_dirs ? (retail ? "ux0:data/RetroFlow/COVERS/PS Vita" : "ux0:data/RetroFlow/COVERS/Homebrew") : ""},
+                g.title, g.title, tid);
+            g.cover_path = !custom_cov.empty() ? custom_cov
+                : (file_exists(icon0) ? icon0
+                : (asset_root + (retail ? "/placeholders/cover_vita_blue.png" : "/placeholders/cover_nes_mint.png")));
             g.hero_path = file_exists(bg0)
                 ? bg0
                 : (asset_root + (retail ? "/placeholders/hero_vita_blue.png" : "/placeholders/hero_nes_mint.png"));
@@ -302,86 +334,191 @@ LibraryData scan_library(const std::string& asset_root, const std::string& data_
         sceIoDclose(dfd);
     }
 
-    // 2. Scan PSP ISO/CSO files under ux0:pspemu/ISO (with ISO-9660 embedded PARAM.SFO/ICON0/PIC1 extraction)
+    // 2. Scan PSP ISO/CSO files under <adrenaline_partition>pspemu/ISO
     {
-        SceUID dfd = sceIoDopen("ux0:pspemu/ISO");
+        std::string iso_dir = adr_part + "pspemu/ISO";
+        SceUID dfd = sceIoDopen(iso_dir.c_str());
         if (dfd >= 0) {
             SceIoDirent ent{};
             while (sceIoDread(dfd, &ent) > 0) {
                 std::string name = ent.d_name;
+                if (is_excluded_rom_file(name)) continue;
                 std::string low = to_lower_str(name);
                 if (low.size() < 5) continue;
                 bool is_iso = (low.substr(low.size() - 4) == ".iso");
                 bool is_cso = (low.substr(low.size() - 4) == ".cso");
                 if (!is_iso && !is_cso) continue;
 
-                std::string full_path = "ux0:pspemu/ISO/" + name;
-                std::string stem = name.substr(0, name.size() - 4);
+                std::string full_path = iso_dir + "/" + name;
+                CleanedRomName cleaned = clean_rom_filename(name);
                 ExtractedPspMedia media{};
                 if (is_iso) {
-                    extract_iso_psp_media(full_path, psp_cache, stem, media);
+                    extract_iso_psp_media(full_path, psp_cache, cleaned.stem_no_ext, media);
                 }
+
+                std::string tid = !media.sfo.title_id.empty() ? media.sfo.title_id : "PSPEMUCFW";
+                std::string title = !media.sfo.title.empty() ? media.sfo.title : cleaned.display_title;
+                std::string custom_cov = find_matching_art(
+                    {data_root + "/covers/psp", data_root + "/covers",
+                     scan_cfg.scan_retroflow_dirs ? "ux0:data/RetroFlow/COVERS/PSP" : ""},
+                    cleaned.stem_no_ext, title, tid);
+                std::string custom_bg = find_matching_art(
+                    {data_root + "/heroes/psp", data_root + "/heroes",
+                     scan_cfg.scan_retroflow_dirs ? "ux0:data/RetroFlow/BACKGROUNDS/PSP" : ""},
+                    cleaned.stem_no_ext, title, tid);
 
                 GameItem g;
                 g.id = "PSP:" + name;
-                g.title = !media.sfo.title.empty() ? media.sfo.title : stem;
-                g.subtitle = "PSP (Adrenaline)";
-                g.description = "PSP image in ux0:pspemu/ISO/";
+                g.title = title;
+                g.subtitle = "PSP (" + adr_part + " Adrenaline)";
+                g.description = "PSP image in " + iso_dir + "/";
                 g.platform = PlatformKind::Psp;
                 g.backend = LaunchBackend::AdrenalineAutorun;
-                g.title_id = !media.sfo.title_id.empty() ? media.sfo.title_id : "PSPEMUCFW";
+                g.title_id = tid;
                 g.rom_path = full_path;
-                g.cover_path = !media.icon0_path.empty() ? media.icon0_path
-                                                         : (asset_root + "/placeholders/cover_psp_slate.png");
-                g.hero_path = !media.pic1_path.empty() ? media.pic1_path
-                                                       : (asset_root + "/placeholders/hero_psp_slate.png");
+                g.cover_path = !custom_cov.empty() ? custom_cov
+                    : (!media.icon0_path.empty() ? media.icon0_path
+                                                 : (asset_root + "/placeholders/cover_psp_slate.png"));
+                g.hero_path = !custom_bg.empty() ? custom_bg
+                    : (!media.pic1_path.empty() ? media.pic1_path
+                                                : (asset_root + "/placeholders/hero_psp_slate.png"));
                 g.accent_color = Color::from_hex(0x7B8BB2);
+                seen_rom_paths.insert(to_lower_str(full_path));
                 lib.games.push_back(std::move(g));
             }
             sceIoDclose(dfd);
         }
     }
 
-    // 3. Scan PS1/PSP EBOOT.PBP under ux0:pspemu/PSP/GAME (with embedded PARAM.SFO/ICON0/PIC1 extraction)
+    // 3. Scan PS1/PSP EBOOT.PBP under <adrenaline_partition>pspemu/PSP/GAME
     {
-        SceUID dfd = sceIoDopen("ux0:pspemu/PSP/GAME");
+        std::string game_dir = adr_part + "pspemu/PSP/GAME";
+        SceUID dfd = sceIoDopen(game_dir.c_str());
         if (dfd >= 0) {
             SceIoDirent ent{};
             while (sceIoDread(dfd, &ent) > 0) {
                 if (ent.d_name[0] == '.') continue;
                 std::string folder = ent.d_name;
                 if (folder == "BOOT") continue;
-                std::string pbp = "ux0:pspemu/PSP/GAME/" + folder + "/EBOOT.PBP";
+                std::string pbp = game_dir + "/" + folder + "/EBOOT.PBP";
                 if (!file_exists(pbp)) continue;
 
                 ExtractedPspMedia media{};
                 extract_pbp_media(pbp, psp_cache, "pbp_" + folder, media);
                 bool is_ps1 = (media.sfo.category == "ME");
+                std::string tid = !media.sfo.title_id.empty() ? media.sfo.title_id : "PSPEMUCFW";
+                std::string title = !media.sfo.title.empty() ? media.sfo.title : folder;
+
+                std::string rf_cov = is_ps1 ? "ux0:data/RetroFlow/COVERS/PSX" : "ux0:data/RetroFlow/COVERS/PSP";
+                std::string custom_cov = find_matching_art(
+                    {data_root + (is_ps1 ? "/covers/ps1" : "/covers/psp"), data_root + "/covers",
+                     scan_cfg.scan_retroflow_dirs ? rf_cov : ""},
+                    folder, title, tid);
 
                 GameItem g;
                 g.id = std::string(is_ps1 ? "PS1:" : "PSP:") + folder;
-                g.title = !media.sfo.title.empty() ? media.sfo.title : folder;
-                g.subtitle = is_ps1 ? "PS1 (Adrenaline)" : "PSP EBOOT";
-                g.description = "PBP title in ux0:pspemu/PSP/GAME/" + folder;
+                g.title = title;
+                g.subtitle = is_ps1 ? ("PS1 (" + adr_part + " Adrenaline)") : ("PSP EBOOT (" + adr_part + ")");
+                g.description = "PBP title in " + game_dir + "/" + folder;
                 g.platform = is_ps1 ? PlatformKind::Ps1 : PlatformKind::Psp;
                 g.backend = LaunchBackend::AdrenalineAutorun;
-                g.title_id = !media.sfo.title_id.empty() ? media.sfo.title_id : "PSPEMUCFW";
+                g.title_id = tid;
                 g.rom_path = pbp;
-                g.cover_path = !media.icon0_path.empty()
-                    ? media.icon0_path
-                    : (asset_root + (is_ps1 ? "/placeholders/cover_ps1_amber.png" : "/placeholders/cover_psp_slate.png"));
+                g.cover_path = !custom_cov.empty() ? custom_cov
+                    : (!media.icon0_path.empty()
+                        ? media.icon0_path
+                        : (asset_root + (is_ps1 ? "/placeholders/cover_ps1_amber.png" : "/placeholders/cover_psp_slate.png")));
                 g.hero_path = !media.pic1_path.empty()
                     ? media.pic1_path
                     : (asset_root + (is_ps1 ? "/placeholders/hero_ps1_amber.png" : "/placeholders/hero_psp_slate.png"));
                 g.accent_color = is_ps1 ? Color::from_hex(0xE68A4C) : Color::from_hex(0x7B8BB2);
+                seen_rom_paths.insert(to_lower_str(pbp));
                 lib.games.push_back(std::move(g));
             }
             sceIoDclose(dfd);
         }
     }
 
-    // 4. Scan RetroArch .lpl playlists under ux0:data/retroarch/playlists
-    {
+    // 4. Direct RetroFlow-compatible ROM folder scanning across all supported retro systems
+    for (const auto& spec : default_rom_system_specs()) {
+        std::vector<std::string> dirs_to_scan;
+        auto custom_it = scan_cfg.custom_rom_dirs.find(static_cast<int>(spec.platform));
+        if (custom_it != scan_cfg.custom_rom_dirs.end() && !custom_it->second.empty()) {
+            dirs_to_scan.push_back(custom_it->second);
+        }
+        dirs_to_scan.push_back(data_root + "/roms/" + spec.short_key);
+        dirs_to_scan.push_back("ux0:roms/" + spec.short_key);
+        if (scan_cfg.scan_retroflow_dirs && !spec.retroflow_folder.empty()) {
+            dirs_to_scan.push_back("ux0:data/RetroFlow/ROMS/" + spec.retroflow_folder);
+        }
+        if (!spec.native_extra_dir.empty()) {
+            dirs_to_scan.push_back(spec.native_extra_dir);
+        }
+
+        std::vector<std::string> cover_dirs = {
+            data_root + "/covers/" + spec.short_key,
+            data_root + "/covers",
+        };
+        std::vector<std::string> hero_dirs = {
+            data_root + "/heroes/" + spec.short_key,
+            data_root + "/heroes",
+        };
+        if (scan_cfg.scan_retroflow_dirs && !spec.retroflow_folder.empty()) {
+            cover_dirs.push_back("ux0:data/RetroFlow/COVERS/" + spec.retroflow_folder);
+            hero_dirs.push_back("ux0:data/RetroFlow/BACKGROUNDS/" + spec.retroflow_folder);
+        }
+        if (!spec.retroflow_folder.empty()) {
+            cover_dirs.push_back("ux0:data/retroarch/thumbnails/" + spec.retroflow_folder + "/Named_Boxarts");
+            hero_dirs.push_back("ux0:data/retroarch/thumbnails/" + spec.retroflow_folder + "/Named_Snaps");
+        }
+
+        for (const auto& dir : dirs_to_scan) {
+            auto files = scan_rom_directory(dir, spec.scan_depth, spec.allowed_exts);
+            for (const auto& rf : files) {
+                std::string norm_key = to_lower_str(rf.full_path);
+                if (seen_rom_paths.count(norm_key) > 0) continue;
+                seen_rom_paths.insert(norm_key);
+
+                CleanedRomName cleaned = clean_rom_filename(rf.filename);
+                std::string title = cleaned.display_title;
+                std::string extracted_tid;
+
+                // For PS1 .pbp files inside RetroArch/RetroFlow folders, extract PARAM.SFO title if present
+                if (spec.platform == PlatformKind::Ps1 &&
+                    to_lower_str(rf.filename).ends_with(".pbp")) {
+                    SfoInfo sfo{};
+                    if (parse_pbp_sfo(rf.full_path, sfo)) {
+                        if (!sfo.title.empty()) title = sfo.title;
+                        extracted_tid = sfo.title_id;
+                    }
+                }
+
+                std::string cov = find_matching_art(cover_dirs, cleaned.stem_no_ext, title, extracted_tid);
+                std::string hero = find_matching_art(hero_dirs, cleaned.stem_no_ext, title, extracted_tid);
+
+                GameItem g;
+                g.id = "ROM:" + spec.short_key + ":" + cleaned.stem_no_ext;
+                g.title = title;
+                g.subtitle = std::string(platform_short_name(spec.platform)) +
+                             (cleaned.region_tag.empty() ? "" : (" | " + cleaned.region_tag));
+                g.description = "ROM in " + dir;
+                g.platform = spec.platform;
+                g.backend = spec.default_backend;
+                g.title_id = spec.default_title_id;
+                g.rom_path = rf.full_path;
+                g.core_name = spec.default_core;
+                g.cover_path = !cov.empty() ? cov
+                                            : (asset_root + "/placeholders/cover_" + spec.placeholder_tag + ".png");
+                g.hero_path = !hero.empty() ? hero
+                                            : (asset_root + "/placeholders/hero_" + spec.placeholder_tag + ".png");
+                g.accent_color = spec.accent_color;
+                lib.games.push_back(std::move(g));
+            }
+        }
+    }
+
+    // 5. Scan RetroArch .lpl playlists under ux0:data/retroarch/playlists (deduplicated against folder scans)
+    if (scan_cfg.scan_retroarch_playlists) {
         SceUID dfd = sceIoDopen("ux0:data/retroarch/playlists");
         if (dfd >= 0) {
             SceIoDirent ent{};
@@ -394,11 +531,15 @@ LibraryData scan_library(const std::string& asset_root, const std::string& data_
                 oss << ifs.rdbuf();
                 auto entries = parse_retroarch_playlist(oss.str());
                 for (const auto& e : entries) {
+                    if (seen_rom_paths.count(to_lower_str(e.path)) > 0) continue;
+                    seen_rom_paths.insert(to_lower_str(e.path));
+
                     PlatformKind pk = infer_platform_from_db(e.db_name.empty() ? name : e.db_name, e.path);
+                    CleanedRomName cleaned = clean_rom_filename(e.label);
                     GameItem g;
                     g.id = "RA:" + e.path;
-                    g.title = e.label;
-                    g.subtitle = std::string(platform_short_name(pk)) + " (RetroArch)";
+                    g.title = cleaned.display_title;
+                    g.subtitle = std::string(platform_short_name(pk)) + " (RetroArch Playlist)";
                     g.description = "RetroArch playlist entry";
                     g.platform = pk;
                     g.backend = LaunchBackend::RetroArch;
@@ -407,9 +548,10 @@ LibraryData scan_library(const std::string& asset_root, const std::string& data_
                     g.core_name = (!e.core_path.empty() && e.core_path != "DETECT")
                         ? e.core_path
                         : default_retroarch_core(pk);
-                    const char* tag = (pk == PlatformKind::Gba) ? "gba_violet"
+                    const char* tag = (pk == PlatformKind::Gba || pk == PlatformKind::GbGbc) ? "gba_violet"
                                     : (pk == PlatformKind::Snes) ? "snes_coral"
                                     : (pk == PlatformKind::Ps1) ? "ps1_amber"
+                                    : (pk == PlatformKind::N64) ? "n64_gold"
                                     : "nes_mint";
                     g.cover_path = asset_root + "/placeholders/cover_" + tag + ".png";
                     g.hero_path = asset_root + "/placeholders/hero_" + tag + ".png";

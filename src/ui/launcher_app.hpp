@@ -9,6 +9,7 @@
 #include "data/library.hpp"
 #include "data/player_overrides.hpp"
 #include "data/presets.hpp"
+#include "data/rom_scanner.hpp"
 #include "data/trophy_reader.hpp"
 #include "platform/platform.hpp"
 #include "render/renderer.hpp"
@@ -32,6 +33,7 @@ enum class AppOverlay {
     QuickSettings,
     Search,
     PlayerPicker,
+    ScanSettings,
 };
 
 struct StartupOptions {
@@ -92,6 +94,7 @@ private:
     void handle_quick_settings_input(const InputState& in);
     void handle_search_input(const InputState& in);
     void handle_player_picker_input(const InputState& in);
+    void handle_scan_settings_input(const InputState& in);
 
     void activate_selected_item(bool bypass_info);
     void launch_item(const GameItem& item);
@@ -126,6 +129,7 @@ private:
     void render_quick_settings(const ThemePalette& pal);
     void render_search_overlay(const ThemePalette& pal);
     void render_player_picker(const ThemePalette& pal);
+    void render_scan_settings(const ThemePalette& pal);
     void render_toast(const ThemePalette& pal);
 
     IPlatform& platform_;
@@ -138,12 +142,13 @@ private:
     LibraryData library_{};
     std::vector<GameItem> active_items_;
 
-    // Modular themes, Home presets, per-game player overrides, custom manual folders & sorting
+    // Modular themes, Home presets, per-game player overrides, custom folders, ROM scan dirs & sorting
     std::vector<CustomThemeDef> custom_themes_;
     int active_custom_theme_idx_ = -1;
     std::vector<HomePreset> presets_;
     PlayerOverrideMap player_overrides_;
     std::vector<FolderItem> custom_folders_;
+    RomScanConfig rom_scan_cfg_{};
     LibrarySortMode sort_mode_ = LibrarySortMode::Manual;
     std::string installed_runners_;
 
@@ -171,6 +176,7 @@ private:
     int quick_cursor_ = 0;
     int picnic_cursor_ = 0;
     int player_cursor_ = 0;
+    int scan_cursor_ = 0;
     bool sleep_armed_ = false;
     bool reboot_armed_ = false;
 

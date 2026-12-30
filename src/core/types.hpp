@@ -96,16 +96,25 @@ enum class PlatformKind {
     Snes,
     Nes,
     N64,
+    GbGbc,
+    Genesis,
+    Nds,
+    Dreamcast,
+    Pico8,
     Other,
 };
 
 enum class LaunchBackend {
-    VitaApp,
-    AdrenalineBubble,
-    AdrenalineAutorun,
-    RetroArch,
-    Emu4VitaPlus,
-    MockSimulated,
+    VitaApp = 0,
+    AdrenalineBubble = 1,
+    AdrenalineAutorun = 2,
+    RetroArch = 3,
+    Emu4VitaPlus = 4,
+    MockSimulated = 5,
+    DaedalusX64 = 6,
+    Flycast = 7,
+    DSVita = 8,
+    Fake08 = 9,
 };
 
 struct GameItem {
@@ -120,7 +129,7 @@ struct GameItem {
 
     std::string title_id;        // 9-char Vita/Bubble TitleID when applicable
     std::string rom_path;        // Path to ISO/CSO/PBP/ROM
-    std::string core_name;       // Libretro core name (without .self)
+    std::string core_name;       // Libretro / Emu4Vita++ core name
 
     std::string cover_path;      // Placeholder or real icon0/cover PNG path
     std::string hero_path;       // Placeholder or real bg/hero PNG path
@@ -182,29 +191,39 @@ struct SavedSessionState {
 
 inline const char* platform_short_name(PlatformKind p) {
     switch (p) {
-        case PlatformKind::PsVita: return "PS Vita";
-        case PlatformKind::Homebrew: return "Homebrew";
-        case PlatformKind::Psp: return "PSP";
-        case PlatformKind::Ps1: return "PS1";
-        case PlatformKind::Gba: return "GBA";
-        case PlatformKind::Snes: return "SNES";
-        case PlatformKind::Nes: return "NES";
-        case PlatformKind::N64: return "N64";
-        default: return "Other";
+        case PlatformKind::PsVita:    return "PS Vita";
+        case PlatformKind::Homebrew:  return "Homebrew";
+        case PlatformKind::Psp:       return "PSP";
+        case PlatformKind::Ps1:       return "PS1";
+        case PlatformKind::Gba:       return "GBA";
+        case PlatformKind::Snes:      return "SNES";
+        case PlatformKind::Nes:       return "NES";
+        case PlatformKind::N64:       return "N64";
+        case PlatformKind::GbGbc:     return "GB/GBC";
+        case PlatformKind::Genesis:   return "Genesis";
+        case PlatformKind::Nds:       return "NDS";
+        case PlatformKind::Dreamcast: return "Dreamcast";
+        case PlatformKind::Pico8:     return "PICO-8";
+        default:                      return "Other";
     }
 }
 
 inline const char* platform_icon_name(PlatformKind p) {
     switch (p) {
-        case PlatformKind::PsVita: return "psvita";
-        case PlatformKind::Homebrew: return "gamepad";
-        case PlatformKind::Psp: return "psp";
-        case PlatformKind::Ps1: return "ps1";
-        case PlatformKind::Gba: return "gba";
-        case PlatformKind::Snes: return "snes";
-        case PlatformKind::Nes: return "nes";
-        case PlatformKind::N64: return "n64";
-        default: return "gamepad";
+        case PlatformKind::PsVita:    return "psvita";
+        case PlatformKind::Homebrew:  return "gamepad";
+        case PlatformKind::Psp:       return "psp";
+        case PlatformKind::Ps1:       return "ps1";
+        case PlatformKind::Gba:       return "gba";
+        case PlatformKind::Snes:      return "snes";
+        case PlatformKind::Nes:       return "nes";
+        case PlatformKind::N64:       return "n64";
+        case PlatformKind::GbGbc:     return "gba";
+        case PlatformKind::Genesis:   return "gamepad";
+        case PlatformKind::Nds:       return "gamepad";
+        case PlatformKind::Dreamcast: return "gamepad";
+        case PlatformKind::Pico8:     return "gamepad";
+        default:                      return "gamepad";
     }
 }
 

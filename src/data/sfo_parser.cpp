@@ -194,7 +194,9 @@ std::string url_encode_uri_param(const std::string& value) {
     std::string out;
     out.reserve(value.size() + 16);
     for (unsigned char c : value) {
-        if (c == '%' || c == '&' || c == '+' || c == ' ') {
+        bool safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                    c == '-' || c == '_' || c == '.' || c == '~' || c == ':' || c == '/';
+        if (!safe) {
             out.push_back('%');
             out.push_back(kHex[(c >> 4) & 0xF]);
             out.push_back(kHex[c & 0xF]);
@@ -218,18 +220,59 @@ std::string build_retroarch_uri(const std::string& core_self, const std::string&
 }
 
 std::string build_emu4vita_uri(const std::string& core_name, const std::string& rom_path) {
-    return "psgm:play?titleid=EMU4VPLUS&core=" + url_encode_uri_param(core_name) +
+    std::string core = core_name;
+    if (core.rfind("eboot_", 0) == 0) core = core.substr(6);
+    return "psgm:play?titleid=EMU4VPLUS&core=" + url_encode_uri_param(core) +
            "&rom=" + url_encode_uri_param(rom_path);
+}
+
+std::string build_standalone_emu_uri(LaunchBackend backend, const std::string& rom_path) {
+    switch (backend) {
+        case LaunchBackend::DaedalusX64:
+            return "psgm:play?titleid=DEDALOX64&param=" + rom_path;
+        case LaunchBackend::Flycast:
+            return "psgm:play?titleid=FLYCASTDC&param=" + rom_path;
+        case LaunchBackend::DSVita:
+            return "psgm:play?titleid=DSVITA000&param=" + rom_path;
+        case LaunchBackend::Fake08:
+            return "psgm:play?titleid=FAKE00008&param=" + rom_path;
+        default:
+            return {};
+    }
+}
+
+std::string build_game_launch_uri(const GameItem& item) {
+    switch (item.backend) {
+        case LaunchBackend::VitaApp:
+        case LaunchBackend::AdrenalineBubble:
+            return build_vita_app_uri(item.title_id);
+        case LaunchBackend::RetroArch:
+            return build_retroarch_uri(item.core_name.empty() ? default_retroarch_core(item.platform) : item.core_name,
+                                       item.rom_path);
+        case LaunchBackend::Emu4VitaPlus:
+            return build_emu4vita_uri(item.core_name, item.rom_path);
+        case LaunchBackend::DaedalusX64:
+        case LaunchBackend::Flycast:
+        case LaunchBackend::DSVita:
+        case LaunchBackend::Fake08:
+            return build_standalone_emu_uri(item.backend, item.rom_path);
+        case LaunchBackend::AdrenalineAutorun:
+            return build_vita_app_uri("PSPEMUCFW");
+        default:
+            return build_vita_app_uri(item.title_id);
+    }
 }
 
 std::string default_retroarch_core(PlatformKind platform) {
     switch (platform) {
-        case PlatformKind::Gba:  return "gpsp_libretro";
-        case PlatformKind::Snes: return "snes9x2005_libretro";
-        case PlatformKind::Nes:  return "fceumm_libretro";
-        case PlatformKind::Ps1:  return "pcsx_rearmed_libretro";
-        case PlatformKind::N64:  return "mupen64plus_next_libretro";
-        default:                 return "gambatte_libretro";
+        case PlatformKind::Gba:     return "gpsp_libretro";
+        case PlatformKind::GbGbc:   return "gambatte_libretro";
+        case PlatformKind::Snes:    return "snes9x2005_libretro";
+        case PlatformKind::Nes:     return "fceumm_libretro";
+        case PlatformKind::Ps1:     return "pcsx_rearmed_libretro";
+        case PlatformKind::N64:     return "mupen64plus_next_libretro";
+        case PlatformKind::Genesis: return "genesis_plus_gx_libretro";
+        default:                    return "gambatte_libretro";
     }
 }
 
