@@ -236,6 +236,8 @@ std::string build_standalone_emu_uri(LaunchBackend backend, const std::string& r
             return "psgm:play?titleid=DSVITA000&param=" + rom_path;
         case LaunchBackend::Fake08:
             return "psgm:play?titleid=FAKE00008&param=" + rom_path;
+        case LaunchBackend::Azahar:
+            return "psgm:play?titleid=AZAHARPSV&param=" + rom_path;
         default:
             return {};
     }
@@ -255,6 +257,7 @@ std::string build_game_launch_uri(const GameItem& item) {
         case LaunchBackend::Flycast:
         case LaunchBackend::DSVita:
         case LaunchBackend::Fake08:
+        case LaunchBackend::Azahar:
             return build_standalone_emu_uri(item.backend, item.rom_path);
         case LaunchBackend::AdrenalineAutorun:
             return build_vita_app_uri("PSPEMUCFW");

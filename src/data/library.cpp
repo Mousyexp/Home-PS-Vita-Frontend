@@ -68,20 +68,21 @@ void rebuild_smart_folders(LibraryData& lib, const std::string& asset_root) {
         std::string cover_tag;
     };
     const std::vector<BucketDef> defs = {
-        {"smart_favorites", "Favorites", PlatformKind::Other, Color::from_hex(0xF5B642), "star", "n64_gold"},
-        {"smart_psvita",    "PS Vita",   PlatformKind::PsVita, Color::from_hex(0x4F8EF7), "psvita", "vita_blue"},
-        {"smart_homebrew",  "Homebrew",  PlatformKind::Homebrew, Color::from_hex(0x4EC9A2), "gamepad", "nes_mint"},
-        {"smart_psp",       "PSP",       PlatformKind::Psp, Color::from_hex(0x7B8BB2), "psp", "psp_slate"},
-        {"smart_ps1",       "PS1",       PlatformKind::Ps1, Color::from_hex(0xE68A4C), "ps1", "ps1_amber"},
-        {"smart_gba",       "GBA",       PlatformKind::Gba, Color::from_hex(0x9E6CF2), "gba", "gba_violet"},
-        {"smart_gbgbc",     "GB/GBC",    PlatformKind::GbGbc, Color::from_hex(0x7B6CE8), "gba", "gba_violet"},
-        {"smart_snes",      "SNES",      PlatformKind::Snes, Color::from_hex(0xE6648A), "snes", "snes_coral"},
-        {"smart_nes",       "NES",       PlatformKind::Nes, Color::from_hex(0x48C2A8), "nes", "nes_mint"},
-        {"smart_n64",       "N64",       PlatformKind::N64, Color::from_hex(0xE6B84C), "n64", "n64_gold"},
-        {"smart_genesis",   "Genesis",   PlatformKind::Genesis, Color::from_hex(0x4F8EF7), "gamepad", "vita_blue"},
-        {"smart_nds",       "NDS",       PlatformKind::Nds, Color::from_hex(0x6D82B8), "gamepad", "psp_slate"},
-        {"smart_dreamcast", "Dreamcast", PlatformKind::Dreamcast, Color::from_hex(0xE6784C), "gamepad", "ps1_amber"},
-        {"smart_pico8",     "PICO-8",    PlatformKind::Pico8, Color::from_hex(0xF26A8D), "gamepad", "snes_coral"},
+        {"smart_favorites", "Favorites", PlatformKind::Other,     Color::from_hex(0xFF5D73), "star",      "snes_coral"},
+        {"smart_psvita",    "PS Vita",   PlatformKind::PsVita,    Color::from_hex(0x4F92FF), "psvita",    "vita_blue"},
+        {"smart_homebrew",  "Homebrew",  PlatformKind::Homebrew,  Color::from_hex(0x2AD89A), "gamepad",   "nes_mint"},
+        {"smart_psp",       "PSP",       PlatformKind::Psp,       Color::from_hex(0x6E85D8), "psp",       "psp_slate"},
+        {"smart_ps1",       "PS1",       PlatformKind::Ps1,       Color::from_hex(0xFF9642), "ps1",       "ps1_amber"},
+        {"smart_gba",       "GBA",       PlatformKind::Gba,       Color::from_hex(0x9C6CFF), "gba",       "gba_violet"},
+        {"smart_gbgbc",     "GB/GBC",    PlatformKind::GbGbc,     Color::from_hex(0x36D99C), "gba",       "nes_mint"},
+        {"smart_snes",      "SNES",      PlatformKind::Snes,      Color::from_hex(0xEE64B4), "snes",      "snes_coral"},
+        {"smart_nes",       "NES",       PlatformKind::Nes,       Color::from_hex(0xFF6A6A), "nes",       "snes_coral"},
+        {"smart_n64",       "N64",       PlatformKind::N64,       Color::from_hex(0xF6B93B), "n64",       "n64_gold"},
+        {"smart_genesis",   "Genesis",   PlatformKind::Genesis,   Color::from_hex(0x4A88F5), "gamepad",   "vita_blue"},
+        {"smart_nds",       "NDS",       PlatformKind::Nds,       Color::from_hex(0x52B2FF), "nds",       "vita_blue"},
+        {"smart_n3ds",      "3DS",       PlatformKind::N3ds,      Color::from_hex(0xFF5D78), "n3ds",      "snes_coral"},
+        {"smart_dreamcast", "Dreamcast", PlatformKind::Dreamcast, Color::from_hex(0xFF8C42), "dreamcast", "ps1_amber"},
+        {"smart_pico8",     "PICO-8",    PlatformKind::Pico8,     Color::from_hex(0xFF6B9D), "pico8",     "snes_coral"},
     };
 
     for (const auto& d : defs) {
@@ -203,36 +204,36 @@ LibraryData build_mock_library(const std::string& asset_root) {
         "High-speed futuristic anti-gravity racer placeholder for Vita launch & return testing.",
         19400, 18, 31, false, false);
     add("VITASHELL", "VitaShell", PlatformKind::Homebrew, LaunchBackend::VitaApp,
-        "VITASHELL", "", "", "nes_mint", Color::from_hex(0x4EC9A2), "2026", "Utility",
+        "VITASHELL", "", "", "nes_mint", Color::from_hex(0x2AD89A), "2026", "Utility",
         "Essential PS Vita file manager, FTP/USB server, and VPK installer.",
         9800, 0, 0, true, false);
     add("EMU4VPLUS", "Emu4Vita++", PlatformKind::Homebrew, LaunchBackend::VitaApp,
-        "EMU4VPLUS", "", "", "nes_mint", Color::from_hex(0x39B596), "2026", "Emulator",
+        "EMU4VPLUS", "", "", "nes_mint", Color::from_hex(0x18B884), "2026", "Emulator",
         "Modern libretro frontend for PS Vita with URI core+ROM launching.",
         6400, 0, 0, false, false);
     add("PSP:ULUS10566", "Valkyria Tactics", PlatformKind::Psp, LaunchBackend::AdrenalineAutorun,
-        "PSPEMUCFW", "ux0:pspemu/ISO/ValkyriaTactics.iso", "", "psp_slate", Color::from_hex(0x7B8BB2),
+        "PSPEMUCFW", "ux0:pspemu/ISO/ValkyriaTactics.iso", "", "psp_slate", Color::from_hex(0x6E85D8),
         "2010", "Strategy RPG",
-        "Placeholder PSP ISO testing Adrenaline Autorun bubble-less boot and saved state restore.",
+        "Placeholder PSP ISO testing Adrenaline Bubble Booter (boot.bin) and saved state restore.",
         31500, 0, 0, true, false);
     add("PSP:ULUS10391", "Ridge Portable", PlatformKind::Psp, LaunchBackend::AdrenalineAutorun,
-        "PSPEMUCFW", "ux0:pspemu/ISO/RidgePortable.cso", "", "psp_slate", Color::from_hex(0x6E7DA6),
+        "PSPEMUCFW", "ux0:pspemu/ISO/RidgePortable.cso", "", "psp_slate", Color::from_hex(0x5E74C8),
         "2006", "Arcade Racing",
         "Compressed CSO PSP title testing smooth Cover Flow & Docket navigation.",
         14200, 0, 0, false, false);
     add("PS1:SLUS00594", "Symphony Castle", PlatformKind::Ps1, LaunchBackend::AdrenalineAutorun,
-        "PSPEMUCFW", "ux0:pspemu/PSP/GAME/SLUS00594/EBOOT.PBP", "", "ps1_amber", Color::from_hex(0xE68A4C),
+        "PSPEMUCFW", "ux0:pspemu/PSP/GAME/SLUS00594/EBOOT.PBP", "", "ps1_amber", Color::from_hex(0xFF9642),
         "1997", "Metroidvania",
         "PS1 EBOOT.PBP placeholder testing PARAM.SFO extraction and Adrenaline PSX launching.",
         52900, 0, 0, true, true);
     add("PS1:SCUS94163", "Tactical Espionage", PlatformKind::Ps1, LaunchBackend::RetroArch,
         "RETROVITA", "ux0:data/RetroFlow/ROMS/Sony - PlayStation - RetroArch/Tactical Espionage (USA).chd",
-        "pcsx_rearmed_libretro", "ps1_amber", Color::from_hex(0xD97B3E), "1998", "Stealth Action",
+        "pcsx_rearmed_libretro", "ps1_amber", Color::from_hex(0xEB8334), "1998", "Stealth Action",
         "PS1 CHD placeholder routed through RetroArch pcsx_rearmed_libretro or Emu4Vita++.",
         22100, 0, 0, false, false);
     add("GBA:fusion", "Metroid Orbit", PlatformKind::Gba, LaunchBackend::RetroArch,
         "RETROVITA", "ux0:data/RetroFlow/ROMS/Nintendo - Game Boy Advance/Metroid Orbit (USA).gba",
-        "gpsp_libretro", "gba_violet", Color::from_hex(0x9E6CF2), "2002", "Action Exploration",
+        "gpsp_libretro", "gba_violet", Color::from_hex(0x9C6CFF), "2002", "Action Exploration",
         "GBA ROM placeholder launched via RetroArch gpsp_libretro or Emu4Vita++ URI.",
         27300, 22, 30, true, false);
     add("GBA:minish", "Cap of Seasons", PlatformKind::Gba, LaunchBackend::Emu4VitaPlus,
@@ -242,24 +243,29 @@ LibraryData build_mock_library(const std::string& asset_root) {
         18600, 14, 25, false, false);
     add("SNES:chrono", "Chrono Epoch", PlatformKind::Snes, LaunchBackend::RetroArch,
         "RETROVITA", "ux0:roms/snes/Chrono Epoch (USA).sfc", "snes9x2005_libretro", "snes_coral",
-        Color::from_hex(0xE6648A), "1995", "Classic JRPG",
+        Color::from_hex(0xEE64B4), "1995", "Classic JRPG",
         "SNES classic placeholder routed to snes9x2005_libretro or Emu4Vita++ Chimera SNES.",
         61400, 40, 40, true, true);
     add("NES:stars", "Starlight Knight", PlatformKind::Nes, LaunchBackend::RetroArch,
         "RETROVITA", "ux0:roms/nes/Starlight Knight (USA).nes", "fceumm_libretro", "nes_mint",
-        Color::from_hex(0x48C2A8), "1990", "Platformer",
+        Color::from_hex(0x2AD89A), "1990", "Platformer",
         "8-bit NES placeholder routed to fceumm_libretro or Emu4Vita++ Nestopia.",
         7900, 8, 12, false, false);
     add("N64:ocarina", "Starfox Horizon 64", PlatformKind::N64, LaunchBackend::DaedalusX64,
         "DEDALOX64", "ux0:data/RetroFlow/ROMS/Nintendo - Nintendo 64/Starfox Horizon (USA).z64",
-        "", "n64_gold", Color::from_hex(0xE6B84C), "1997", "3D Rail Shooter",
+        "", "n64_gold", Color::from_hex(0xF6B93B), "1997", "3D Rail Shooter",
         "N64 ROM placeholder launched directly via DaedalusX64 (DEDALOX64).",
         12400, 0, 0, false, false);
     add("NDS:chronods", "Phantom Hourglass DS", PlatformKind::Nds, LaunchBackend::DSVita,
         "DSVITA000", "ux0:data/dsvita/Phantom Hourglass (USA).nds",
-        "", "psp_slate", Color::from_hex(0x6D82B8), "2007", "Action Adventure",
+        "", "vita_blue", Color::from_hex(0x52B2FF), "2007", "Action Adventure",
         "NDS ROM placeholder launched directly via DSVita (DSVITA000).",
         9200, 0, 0, false, false);
+    add("3DS:azahar", "Link Between Realms 3D", PlatformKind::N3ds, LaunchBackend::Azahar,
+        "AZAHARPSV", "ux0:data/azahar/roms/Link Between Realms (USA).3ds",
+        "", "snes_coral", Color::from_hex(0xFF5D78), "2013", "Action Adventure",
+        "3DS ROM placeholder launched directly via Azahar (AZAHARPSV).",
+        15800, 0, 0, false, false);
 
     rebuild_smart_folders(lib, asset_root);
     return lib;

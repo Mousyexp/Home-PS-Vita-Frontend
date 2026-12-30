@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/config.hpp"
+#include "data/adrenaline_boot.hpp"
 #include "data/custom_folders.hpp"
 #include "data/player_overrides.hpp"
 #include "data/presets.hpp"
@@ -464,7 +465,53 @@ int main() {
     auto n64_choices = available_players_for_platform(PlatformKind::N64);
     CHECK(n64_choices.size() >= 2 && n64_choices[0].backend == LaunchBackend::DaedalusX64);
 
+    // 16. Adrenaline Bubble Booter 320-byte boot.bin writer (Adrenaline v7 / Isage v8 BBD1)
+    CHECK(normalize_adrenaline_path("UX0:/pspemu/ISO/CrisisCore.ISO") == "ux0:pspemu/iso/crisiscore.iso");
+    CHECK(normalize_adrenaline_path("uma0:pspemu/PSP/GAME/SLUS00594/EBOOT.PBP") ==
+          "uma0:pspemu/psp/game/slus00594/eboot.pbp");
+
+    AdrenalineBootConfig ab;
+    ab.rom_path = "UX0:/pspemu/ISO/RidgeRacer.ISO";
+    ab.driver = AdrenalineDriver::Inferno;
+    ab.bin_type = AdrenalineBootBinType::EbootOld;
+    ab.cpu_speed = 6;
+    ab.plugins = 2;
+    auto bin = build_adrenaline_boot_bin(ab);
+    CHECK(bin.size() == 320);
+    CHECK(bin[0x04] == 1 && bin[0x05] == 0);   // INFERNO (LE32)
+    CHECK(bin[0x08] == 1 && bin[0x09] == 0);   // EBOOT.OLD (LE32)
+    CHECK(bin[0x1C] == 6);                     // cpu_speed
+    CHECK(bin[0x20] == 2);                     // plugins
+    CHECK(std::memcmp(&bin[0x2C], "BBD1", 4) == 0);
+    CHECK(std::string(reinterpret_cast<const char*>(&bin[0x40])) == "ux0:pspemu/iso/ridgeracer.iso");
+
+    std::string adr_dir = tmp_dir + "/retrolncr_data";
+    std::filesystem::create_directories(adr_dir);
+    std::ofstream(adr_dir + "/boot.inf") << "STALE";
+    std::ofstream(adr_dir + "/config.bin") << "STALE";
+    CHECK(write_adrenaline_boot_bin(adr_dir, ab));
+    CHECK(std::filesystem::exists(adr_dir + "/boot.bin"));
+    CHECK(std::filesystem::file_size(adr_dir + "/boot.bin") == 320);
+    CHECK(!std::filesystem::exists(adr_dir + "/boot.inf"));
+    CHECK(!std::filesystem::exists(adr_dir + "/config.bin"));
+
+    // 17. Nintendo 3DS (Azahar) URI, ROM scanner spec, and Player Picker
+    CHECK(build_standalone_emu_uri(LaunchBackend::Azahar, "ux0:data/azahar/roms/Zelda.3ds") ==
+          "psgm:play?titleid=AZAHARPSV&param=ux0:data/azahar/roms/Zelda.3ds");
+    bool found_3ds_spec = false;
+    for (const auto& sp : default_rom_system_specs()) {
+        if (sp.platform == PlatformKind::N3ds) {
+            found_3ds_spec = true;
+            CHECK(sp.default_backend == LaunchBackend::Azahar);
+            CHECK(sp.short_key == "3ds");
+            CHECK(sp.retroflow_folder == "Nintendo - Nintendo 3DS");
+        }
+    }
+    CHECK(found_3ds_spec);
+    auto n3ds_choices = available_players_for_platform(PlatformKind::N3ds);
+    CHECK(!n3ds_choices.empty() && n3ds_choices[0].backend == LaunchBackend::Azahar);
+
     std::filesystem::remove_all(tmp_dir);
-    std::printf("ALL 15 COCOON CORE UNIT TEST SUITES PASSED!\n");
+    std::printf("ALL 17 COCOON CORE UNIT TEST SUITES PASSED!\n");
     return 0;
 }

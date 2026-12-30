@@ -19,6 +19,7 @@ const char* launch_backend_display_name(LaunchBackend backend) {
         case LaunchBackend::Flycast:           return "Flycast";
         case LaunchBackend::DSVita:            return "DSVita";
         case LaunchBackend::Fake08:            return "FAKE-08";
+        case LaunchBackend::Azahar:            return "Azahar (3DS)";
     }
     return "Default";
 }
@@ -30,12 +31,12 @@ std::vector<PlayerChoice> available_players_for_platform(PlatformKind platform) 
             return {{"Native Vita (psgm:play)", LaunchBackend::VitaApp, ""}};
         case PlatformKind::Psp:
             return {
-                {"Adrenaline (Autorun)", LaunchBackend::AdrenalineAutorun, ""},
+                {"Adrenaline (Bubble Booter / Autorun)", LaunchBackend::AdrenalineAutorun, ""},
                 {"Adrenaline Bubble", LaunchBackend::AdrenalineBubble, ""},
             };
         case PlatformKind::Ps1:
             return {
-                {"Adrenaline (Autorun)", LaunchBackend::AdrenalineAutorun, ""},
+                {"Adrenaline (Bubble Booter / Autorun)", LaunchBackend::AdrenalineAutorun, ""},
                 {"RetroArch (pcsx_rearmed)", LaunchBackend::RetroArch, "pcsx_rearmed_libretro"},
                 {"Emu4Vita++ (pcsx_rearmed)", LaunchBackend::Emu4VitaPlus, "pcsx_rearmed"},
             };
@@ -78,6 +79,8 @@ std::vector<PlayerChoice> available_players_for_platform(PlatformKind platform) 
             };
         case PlatformKind::Nds:
             return {{"DSVita (Standalone)", LaunchBackend::DSVita, ""}};
+        case PlatformKind::N3ds:
+            return {{"Azahar (3DS Standalone)", LaunchBackend::Azahar, ""}};
         case PlatformKind::Dreamcast:
             return {{"Flycast (Standalone)", LaunchBackend::Flycast, ""}};
         case PlatformKind::Pico8:
@@ -108,7 +111,7 @@ PlayerOverrideMap load_player_overrides(const std::string& data_root) {
         std::string core = line.substr(p2 + 1);
         try {
             int bi = std::stoi(bstr);
-            if (bi >= 0 && bi <= 9 && !gid.empty()) {
+            if (bi >= 0 && bi <= 10 && !gid.empty()) {
                 map[gid] = PlayerOverride{static_cast<LaunchBackend>(bi), core};
             }
         } catch (...) {
@@ -149,6 +152,7 @@ void apply_player_overrides(LibraryData& lib, const PlayerOverrideMap& overrides
             case LaunchBackend::Flycast:           g.title_id = "FLYCASTDC"; break;
             case LaunchBackend::DSVita:            g.title_id = "DSVITA000"; break;
             case LaunchBackend::Fake08:            g.title_id = "FAKE00008"; break;
+            case LaunchBackend::Azahar:            g.title_id = "AZAHARPSV"; break;
             default: break;
         }
     };

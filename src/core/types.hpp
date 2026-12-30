@@ -99,6 +99,7 @@ enum class PlatformKind {
     GbGbc,
     Genesis,
     Nds,
+    N3ds,
     Dreamcast,
     Pico8,
     Other,
@@ -115,6 +116,7 @@ enum class LaunchBackend {
     Flycast = 7,
     DSVita = 8,
     Fake08 = 9,
+    Azahar = 10,
 };
 
 struct GameItem {
@@ -162,7 +164,7 @@ enum class ReturnPluginStatus {
 };
 
 struct LauncherSettings {
-    ThemeMode theme_mode = ThemeMode::Dark;
+    ThemeMode theme_mode = ThemeMode::Light;  // Cocoon flagship crisp light tactile look (Dark & OLED selectable)
     int accent_index = 0;
     SurfaceMaterial surface_material = SurfaceMaterial::Glass;
     HeroStyle hero_style = HeroStyle::Vignette;
@@ -202,6 +204,7 @@ inline const char* platform_short_name(PlatformKind p) {
         case PlatformKind::GbGbc:     return "GB/GBC";
         case PlatformKind::Genesis:   return "Genesis";
         case PlatformKind::Nds:       return "NDS";
+        case PlatformKind::N3ds:      return "3DS";
         case PlatformKind::Dreamcast: return "Dreamcast";
         case PlatformKind::Pico8:     return "PICO-8";
         default:                      return "Other";
@@ -220,9 +223,10 @@ inline const char* platform_icon_name(PlatformKind p) {
         case PlatformKind::N64:       return "n64";
         case PlatformKind::GbGbc:     return "gba";
         case PlatformKind::Genesis:   return "gamepad";
-        case PlatformKind::Nds:       return "gamepad";
-        case PlatformKind::Dreamcast: return "gamepad";
-        case PlatformKind::Pico8:     return "gamepad";
+        case PlatformKind::Nds:       return "nds";
+        case PlatformKind::N3ds:      return "n3ds";
+        case PlatformKind::Dreamcast: return "dreamcast";
+        case PlatformKind::Pico8:     return "pico8";
         default:                      return "gamepad";
     }
 }

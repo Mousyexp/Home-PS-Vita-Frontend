@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Generate clean, original placeholder art, LiveArea bubble files, OFL/free fonts,
+Generate clean, 100% original procedural placeholder art, LiveArea bubble files,
+tactile Cocoon-style vector icons, subtle geometric wallpapers, OFL/free fonts,
 and synthesized PCM WAV UI audio for Cocoon Vita (no ripped APK assets).
 """
 import math
-import os
 import shutil
 import struct
 import wave
@@ -37,7 +37,7 @@ def make_gradient(w, h, top_rgb, bot_rgb, diagonal=False):
     for y in range(h):
         ty = y / max(1, h - 1)
         for x in range(w):
-            t = (ty * 0.65 + (x / max(1, w - 1)) * 0.35) if diagonal else ty
+            t = (ty * 0.62 + (x / max(1, w - 1)) * 0.38) if diagonal else ty
             px[x, y] = (
                 lerp(top_rgb[0], bot_rgb[0], t),
                 lerp(top_rgb[1], bot_rgb[1], t),
@@ -65,30 +65,37 @@ def gen_fonts():
 
 
 def gen_sce_sys():
-    # 128x128 LiveArea bubble icon
-    icon = make_gradient(128, 128, (30, 44, 78), (82, 138, 224), diagonal=True)
-    icon = draw_soft_orb(icon, 36, 36, 40, (160, 220, 255, 110))
+    # 128x128 LiveArea bubble icon (fresh Cocoon mint-emerald gradient)
+    icon = make_gradient(128, 128, (32, 214, 152), (22, 166, 134), diagonal=True)
+    icon = draw_soft_orb(icon, 34, 34, 42, (190, 255, 232, 120))
     d = ImageDraw.Draw(icon)
-    # Minimalist geometric cocoon/shell rings
-    d.rounded_rectangle((24, 24, 104, 104), radius=26, outline=(255, 255, 255, 235), width=6)
-    d.rounded_rectangle((42, 42, 86, 86), radius=16, fill=(255, 255, 255, 225))
-    d.ellipse((54, 54, 74, 74), fill=(48, 86, 168, 255))
+    # Minimalist organic cocoon oval emblem
+    d.ellipse((34, 22, 94, 106), fill=(255, 255, 255, 240))
+    d.arc((28, 44, 100, 92), 18, 162, fill=(32, 188, 140, 255), width=6)
+    d.arc((32, 62, 96, 104), 22, 158, fill=(32, 188, 140, 255), width=6)
     icon.convert("RGB").save(SCE_SYS / "icon0.png", "PNG")
 
-    # 840x500 LiveArea background
-    bg = make_gradient(840, 500, (16, 20, 34), (32, 48, 84), diagonal=True)
-    bg = draw_soft_orb(bg, 180, 140, 180, (94, 164, 255, 70))
-    bg = draw_soft_orb(bg, 680, 360, 200, (168, 112, 255, 65))
+    # 840x500 LiveArea background (soft Cocoon mint + diagonal diamonds)
+    bg = make_gradient(840, 500, (36, 212, 154), (24, 174, 138), diagonal=True)
+    ov = Image.new("RGBA", (840, 500), (0, 0, 0, 0))
+    od = ImageDraw.Draw(ov)
+    for row in range(-1, 6):
+        for col in range(-1, 9):
+            ox = col * 124 + (row % 2) * 42
+            oy = row * 108
+            pts = [(ox + 22, oy), (ox + 96, oy), (ox + 74, oy + 72), (ox, oy + 72)]
+            od.polygon(pts, fill=(255, 255, 255, 24))
+    bg = Image.alpha_composite(bg, ov)
     bg.convert("RGB").save(SCE_SYS / "livearea" / "contents" / "bg.png", "PNG")
 
     # 280x158 LiveArea startup gate
     st = Image.new("RGBA", (280, 158), (0, 0, 0, 0))
     d = ImageDraw.Draw(st)
-    d.rounded_rectangle((14, 34, 266, 124), radius=32, fill=(255, 255, 255, 230), outline=(140, 190, 255, 255), width=4)
-    d.ellipse((46, 55, 94, 103), fill=(58, 112, 224, 255))
+    d.rounded_rectangle((14, 34, 266, 124), radius=32, fill=(255, 255, 255, 242), outline=(42, 216, 154, 255), width=4)
+    d.ellipse((46, 55, 94, 103), fill=(36, 206, 148, 255))
     d.polygon([(64, 67), (64, 91), (84, 79)], fill=(255, 255, 255, 255))
-    d.rounded_rectangle((112, 66, 232, 78), radius=6, fill=(32, 44, 72, 230))
-    d.rounded_rectangle((112, 86, 196, 95), radius=4, fill=(96, 114, 148, 200))
+    d.rounded_rectangle((112, 66, 232, 78), radius=6, fill=(28, 36, 50, 235))
+    d.rounded_rectangle((112, 86, 196, 95), radius=4, fill=(104, 120, 142, 200))
     st.save(SCE_SYS / "livearea" / "contents" / "startup.png", "PNG")
 
     (SCE_SYS / "livearea" / "contents" / "template.xml").write_text(
@@ -106,92 +113,243 @@ def gen_sce_sys():
 
 
 def gen_icons():
-    # Clean 64x64 white-silhouette geometric placeholder icons (tintable)
+    # Crisp 128x128 supersampled -> 64x64 anti-aliased white tintable UI & platform icons
     specs = [
         "home", "folder", "settings", "search", "apps", "star",
         "gamepad", "play", "info", "clock", "wifi", "battery",
+        "logpod", "picnic", "trophy", "back", "sort", "zoom", "edit",
         "psvita", "psp", "ps1", "gba", "snes", "nes", "n64",
+        "nds", "n3ds", "dreamcast", "pico8",
     ]
     for name in specs:
-        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        img = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        w = (255, 255, 255, 245)
-        w2 = (255, 255, 255, 160)
+        w = (255, 255, 255, 250)
+        w2 = (255, 255, 255, 130)
         if name == "folder":
-            d.rounded_rectangle((8, 18, 56, 52), radius=8, fill=w)
-            d.rounded_rectangle((8, 12, 30, 24), radius=5, fill=w)
+            d.rounded_rectangle((14, 34, 114, 104), radius=16, fill=w)
+            d.rounded_rectangle((14, 22, 58, 48), radius=10, fill=w)
         elif name == "settings":
-            d.ellipse((14, 14, 50, 50), outline=w, width=7)
-            d.ellipse((26, 26, 38, 38), fill=w)
+            # 8-petal Cocoon daisy flower icon
+            for i in range(8):
+                ang = i * math.pi / 4.0
+                px = 64 + 28 * math.cos(ang)
+                py = 64 + 28 * math.sin(ang)
+                d.ellipse((px - 16, py - 16, px + 16, py + 16), fill=w)
+            d.ellipse((46, 46, 82, 82), fill=(0, 0, 0, 0))
+            d.ellipse((50, 50, 78, 78), outline=w, width=10)
         elif name == "search":
-            d.ellipse((12, 12, 42, 42), outline=w, width=6)
-            d.line((38, 38, 54, 54), fill=w, width=7)
+            d.ellipse((20, 20, 84, 84), outline=w, width=12)
+            d.line((76, 76, 108, 108), fill=w, width=14)
         elif name == "apps":
-            for r in range(3):
-                for c in range(3):
-                    x0, y0 = 12 + c * 15, 12 + r * 15
-                    d.rounded_rectangle((x0, y0, x0 + 10, y0 + 10), radius=3, fill=w)
+            # Cocoon 2x2 soft rounded tiles
+            for r in range(2):
+                for c in range(2):
+                    x0, y0 = 24 + c * 44, 24 + r * 44
+                    d.rounded_rectangle((x0, y0, x0 + 34, y0 + 34), radius=12, fill=w)
         elif name == "star":
             pts = []
             for i in range(10):
                 ang = -math.pi / 2 + i * math.pi / 5
-                rad = 24 if i % 2 == 0 else 11
-                pts.append((32 + rad * math.cos(ang), 34 + rad * math.sin(ang)))
+                rad = 48 if i % 2 == 0 else 23
+                pts.append((64 + rad * math.cos(ang), 68 + rad * math.sin(ang)))
             d.polygon(pts, fill=w)
         elif name == "play":
-            d.polygon([(20, 14), (20, 50), (50, 32)], fill=w)
+            d.polygon([(38, 26), (38, 102), (102, 64)], fill=w)
         elif name == "info":
-            d.ellipse((10, 10, 54, 54), outline=w, width=5)
-            d.ellipse((29, 20, 35, 26), fill=w)
-            d.rounded_rectangle((29, 30, 35, 45), radius=2, fill=w)
+            d.ellipse((18, 18, 110, 110), outline=w, width=10)
+            d.ellipse((56, 38, 72, 54), fill=w)
+            d.rounded_rectangle((57, 62, 71, 92), radius=5, fill=w)
         elif name == "clock":
-            d.ellipse((10, 10, 54, 54), outline=w, width=5)
-            d.line((32, 32, 32, 19), fill=w, width=5)
-            d.line((32, 32, 43, 36), fill=w, width=5)
+            d.ellipse((18, 18, 110, 110), outline=w, width=10)
+            d.line((64, 64, 64, 38), fill=w, width=10)
+            d.line((64, 64, 86, 74), fill=w, width=10)
+        elif name == "logpod":
+            # Cocoon leaf / playtime log emblem
+            d.ellipse((30, 18, 98, 106), outline=w, width=10)
+            d.line((64, 32, 64, 106), fill=w, width=9)
+            d.line((64, 58, 84, 44), fill=w, width=8)
+            d.line((64, 76, 44, 62), fill=w, width=8)
+        elif name == "picnic":
+            # Framed photo gallery icon
+            d.rounded_rectangle((18, 24, 110, 104), radius=16, outline=w, width=10)
+            d.ellipse((36, 40, 54, 58), fill=w)
+            d.polygon([(28, 92), (56, 62), (76, 80), (92, 66), (102, 92)], fill=w)
+        elif name == "trophy":
+            d.rounded_rectangle((36, 22, 92, 68), radius=14, fill=w)
+            d.arc((18, 28, 46, 60), 90, 270, fill=w, width=8)
+            d.arc((82, 28, 110, 60), 270, 90, fill=w, width=8)
+            d.rectangle((56, 66, 72, 92), fill=w)
+            d.rounded_rectangle((38, 90, 90, 104), radius=6, fill=w)
+        elif name == "back":
+            d.line((34, 64, 98, 64), fill=w, width=12)
+            d.line((34, 64, 60, 38), fill=w, width=12)
+            d.line((34, 64, 60, 90), fill=w, width=12)
+        elif name == "sort":
+            d.rounded_rectangle((22, 32, 106, 44), radius=6, fill=w)
+            d.rounded_rectangle((34, 58, 94, 70), radius=6, fill=w)
+            d.rounded_rectangle((48, 84, 80, 96), radius=6, fill=w)
+        elif name == "zoom":
+            d.line((44, 24, 44, 88), fill=w, width=10)
+            d.polygon([(44, 16), (26, 40), (62, 40)], fill=w)
+            d.line((84, 40, 84, 104), fill=w, width=10)
+            d.polygon([(84, 112), (66, 88), (102, 88)], fill=w)
+        elif name == "edit":
+            d.rounded_rectangle((20, 24, 100, 104), radius=16, outline=w, width=10)
+            d.line((54, 74, 102, 26), fill=w, width=12)
         elif name == "wifi":
-            d.arc((8, 14, 56, 62), 225, 315, fill=w, width=5)
-            d.arc((18, 24, 46, 52), 225, 315, fill=w, width=5)
-            d.ellipse((28, 42, 36, 50), fill=w)
+            d.arc((14, 26, 114, 126), 224, 316, fill=w, width=11)
+            d.arc((34, 46, 94, 106), 224, 316, fill=w, width=11)
+            d.ellipse((55, 84, 73, 102), fill=w)
         elif name == "battery":
-            d.rounded_rectangle((8, 18, 52, 46), radius=6, outline=w, width=4)
-            d.rounded_rectangle((14, 24, 44, 40), radius=3, fill=w)
-            d.rectangle((53, 26, 58, 38), fill=w)
+            d.rounded_rectangle((14, 36, 102, 92), radius=14, outline=w, width=9)
+            d.rounded_rectangle((26, 48, 86, 80), radius=6, fill=w)
+            d.rounded_rectangle((104, 52, 114, 76), radius=4, fill=w)
+        elif name == "psvita":
+            d.rounded_rectangle((10, 32, 118, 96), radius=30, outline=w, width=9)
+            d.rounded_rectangle((36, 44, 92, 84), radius=8, fill=w)
+            d.ellipse((19, 64, 31, 76), fill=w)
+            d.ellipse((97, 64, 109, 76), fill=w)
+        elif name == "psp":
+            d.rounded_rectangle((10, 34, 118, 94), radius=26, outline=w, width=9)
+            d.rounded_rectangle((34, 44, 94, 84), radius=6, fill=w2)
+            d.ellipse((18, 56, 30, 68), fill=w)
+            d.ellipse((98, 56, 110, 68), fill=w)
+        elif name == "ps1":
+            d.ellipse((20, 20, 108, 108), outline=w, width=10)
+            d.ellipse((48, 48, 80, 80), outline=w, width=8)
+            d.ellipse((58, 58, 70, 70), fill=w)
+        elif name == "gba":
+            d.rounded_rectangle((12, 34, 116, 94), radius=24, outline=w, width=9)
+            d.rounded_rectangle((38, 44, 90, 84), radius=6, fill=w)
+            d.line((20, 64, 32, 64), fill=w, width=6)
+            d.line((26, 58, 26, 70), fill=w, width=6)
+            d.ellipse((96, 54, 106, 64), fill=w)
+            d.ellipse((100, 68, 110, 78), fill=w)
+        elif name == "snes":
+            d.rounded_rectangle((14, 38, 114, 90), radius=26, outline=w, width=9)
+            d.line((28, 64, 48, 64), fill=w, width=7)
+            d.line((38, 54, 38, 74), fill=w, width=7)
+            d.ellipse((86, 50, 96, 60), fill=w)
+            d.ellipse((96, 60, 106, 70), fill=w)
+            d.ellipse((76, 60, 86, 70), fill=w)
+            d.ellipse((86, 70, 96, 80), fill=w)
+        elif name == "nes":
+            d.rounded_rectangle((12, 38, 116, 90), radius=10, outline=w, width=9)
+            d.line((24, 64, 46, 64), fill=w, width=7)
+            d.line((35, 53, 35, 75), fill=w, width=7)
+            d.ellipse((78, 62, 92, 76), fill=w)
+            d.ellipse((96, 62, 110, 76), fill=w)
+        elif name == "n64":
+            d.rounded_rectangle((18, 28, 110, 68), radius=18, outline=w, width=9)
+            d.rounded_rectangle((22, 58, 42, 104), radius=10, fill=w)
+            d.rounded_rectangle((54, 60, 74, 106), radius=10, fill=w)
+            d.rounded_rectangle((86, 58, 106, 104), radius=10, fill=w)
+        elif name == "nds":
+            # Dual-screen DS clamshell glyph
+            d.rounded_rectangle((22, 16, 106, 60), radius=10, outline=w, width=8)
+            d.rounded_rectangle((36, 24, 92, 52), radius=4, fill=w)
+            d.rounded_rectangle((22, 68, 106, 112), radius=10, outline=w, width=8)
+            d.rounded_rectangle((38, 76, 90, 104), radius=4, fill=w2)
+        elif name == "n3ds":
+            # Wide top screen + bottom screen 3DS glyph
+            d.rounded_rectangle((16, 16, 112, 62), radius=12, outline=w, width=8)
+            d.rounded_rectangle((28, 24, 100, 54), radius=5, fill=w)
+            d.rounded_rectangle((22, 68, 106, 112), radius=12, outline=w, width=8)
+            d.rounded_rectangle((40, 76, 88, 104), radius=4, fill=w2)
+            d.ellipse((27, 82, 36, 91), fill=w)
+        elif name == "dreamcast":
+            d.arc((20, 20, 108, 108), 20, 320, fill=w, width=10)
+            d.arc((36, 36, 92, 92), 60, 330, fill=w, width=9)
+            d.ellipse((56, 56, 72, 72), fill=w)
+        elif name == "pico8":
+            # 4-pixel diamond cluster
+            for dx, dy in [(0, -24), (-24, 0), (24, 0), (0, 24)]:
+                d.rounded_rectangle((52 + dx, 52 + dy, 76 + dx, 76 + dy), radius=5, fill=w)
         else:
-            # Generic rounded handheld/cartridge badge for platforms & gamepad
-            d.rounded_rectangle((8, 16, 56, 48), radius=14, outline=w, width=5)
-            d.rounded_rectangle((18, 24, 46, 40), radius=4, fill=w2)
-            d.ellipse((12, 28, 18, 34), fill=w)
-            d.ellipse((46, 28, 52, 34), fill=w)
+            d.rounded_rectangle((14, 34, 114, 94), radius=26, outline=w, width=9)
+            d.line((28, 64, 48, 64), fill=w, width=7)
+            d.line((38, 54, 38, 74), fill=w, width=7)
+            d.ellipse((84, 52, 96, 64), fill=w)
+            d.ellipse((96, 66, 108, 78), fill=w)
+
+        img = img.resize((64, 64), Image.LANCZOS)
         img.save(ASSETS / "icons" / f"{name}.png", "PNG")
 
 
+def gen_wallpapers():
+    # Subtle Cocoon geometric diagonal-parallelogram wallpaper tiles (Light & Dark)
+    for name, top_c, bot_c, tile_rgba in [
+        ("wallpaper_light", (236, 241, 248), (223, 231, 242), (255, 255, 255, 95)),
+        ("wallpaper_dark",  (22, 26, 36),    (30, 38, 54),    (255, 255, 255, 14)),
+    ]:
+        bg = make_gradient(480, 272, top_c, bot_c, diagonal=False)
+        ov = Image.new("RGBA", (480, 272), (0, 0, 0, 0))
+        d = ImageDraw.Draw(ov)
+        for row in range(-1, 6):
+            for col in range(-1, 8):
+                ox = col * 84 + (row % 2) * 28
+                oy = row * 72
+                pts = [(ox + 16, oy), (ox + 68, oy), (ox + 52, oy + 50), (ox, oy + 50)]
+                d.polygon(pts, fill=tile_rgba)
+        bg = Image.alpha_composite(bg, ov)
+        bg.convert("RGB").save(ASSETS / "placeholders" / f"{name}.png", "PNG")
+
+
 def gen_placeholders():
-    # Platform-themed procedural covers (256x256) and hero backdrops (960x544)
+    # Vibrant, playful, 100% original square placeholder game covers (256x256) and rich hero art (480x272)
     palettes = [
-        ("vita_blue", (34, 72, 152), (96, 178, 255), (210, 238, 255)),
-        ("psp_slate", (42, 48, 68), (112, 128, 168), (220, 228, 248)),
-        ("ps1_amber", (92, 54, 34), (228, 142, 74), (255, 228, 190)),
-        ("gba_violet", (68, 42, 134), (168, 112, 244), (235, 215, 255)),
-        ("snes_coral", (128, 44, 78), (238, 112, 146), (255, 215, 228)),
-        ("nes_mint", (28, 96, 86), (88, 214, 186), (210, 252, 242)),
-        ("n64_gold", (112, 82, 24), (238, 192, 78), (255, 244, 200)),
-        ("home_dark", (16, 22, 38), (44, 62, 108), (120, 175, 255)),
+        ("vita_blue",  (44, 118, 245),  (110, 202, 255), (218, 244, 255), "horizon"),
+        ("psp_slate",  (76, 98, 198),   (148, 166, 242), (232, 236, 255), "stripes"),
+        ("ps1_amber",  (242, 126, 46),  (255, 198, 92),  (255, 240, 204), "sun"),
+        ("gba_violet", (128, 76, 242),  (196, 134, 255), (242, 224, 255), "orbit"),
+        ("snes_coral", (245, 76, 114),  (255, 152, 168), (255, 228, 234), "diamonds"),
+        ("nes_mint",   (26, 198, 146),  (102, 238, 196), (222, 255, 244), "blocks"),
+        ("n64_gold",   (238, 164, 34),  (255, 218, 98),  (255, 246, 208), "prism"),
+        ("home_dark",  (24, 30, 44),    (50, 68, 110),   (120, 195, 255), "horizon"),
     ]
-    for idx, (tag, c1, c2, accent) in enumerate(palettes):
-        # 256x256 cover tile
+    for idx, (tag, c1, c2, accent, motif) in enumerate(palettes):
+        # 256x256 crisp square art tile (NO generic grey silhouette!)
         cov = make_gradient(256, 256, c1, c2, diagonal=True)
-        cov = draw_soft_orb(cov, 68 + (idx * 17) % 90, 74, 86, (*accent, 95))
-        cov = draw_soft_orb(cov, 196, 190, 72, (255, 255, 255, 45))
-        d = ImageDraw.Draw(cov)
-        d.rounded_rectangle((28, 28, 228, 228), radius=34, outline=(255, 255, 255, 110), width=4)
-        d.ellipse((86, 78, 170, 162), fill=(255, 255, 255, 55), outline=(255, 255, 255, 180), width=4)
-        d.rounded_rectangle((68, 188, 188, 204), radius=8, fill=(255, 255, 255, 195))
+        cov = draw_soft_orb(cov, 64 + (idx * 23) % 100, 68, 92, (*accent, 110))
+        cov = draw_soft_orb(cov, 200, 204, 84, (255, 255, 255, 58))
+        ov = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+        d = ImageDraw.Draw(ov)
+        if motif == "horizon":
+            d.polygon([(0, 196), (84, 118), (156, 178), (206, 134), (256, 186), (256, 256), (0, 256)], fill=(255, 255, 255, 72))
+            d.ellipse((158, 44, 214, 100), fill=(255, 255, 255, 220))
+        elif motif == "stripes":
+            for k in range(4):
+                y0 = 44 + k * 44
+                d.polygon([(20, y0 + 28), (236, y0 - 8), (236, y0 + 18), (20, y0 + 54)], fill=(255, 255, 255, 55 + k * 20))
+        elif motif == "sun":
+            d.ellipse((58, 58, 198, 198), fill=(255, 255, 255, 80))
+            d.ellipse((86, 86, 170, 170), fill=(255, 255, 255, 215))
+            d.rectangle((0, 182, 256, 256), fill=(255, 255, 255, 56))
+        elif motif == "orbit":
+            d.arc((28, 72, 228, 184), 0, 360, fill=(255, 255, 255, 195), width=10)
+            d.ellipse((88, 88, 168, 168), fill=(255, 255, 255, 225))
+            d.ellipse((188, 82, 212, 106), fill=(255, 255, 255, 240))
+        elif motif == "diamonds":
+            for cx, cy, r, a in [(128, 128, 78, 70), (128, 128, 48, 210)]:
+                d.polygon([(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)], fill=(255, 255, 255, a))
+        elif motif == "blocks":
+            for rx, ry, sz, a in [(44, 52, 64, 180), (124, 52, 64, 95), (84, 132, 64, 215), (164, 132, 52, 130)]:
+                d.rounded_rectangle((rx, ry, rx + sz, ry + sz), radius=16, fill=(255, 255, 255, a))
+        else:
+            d.polygon([(128, 38), (218, 196), (38, 196)], fill=(255, 255, 255, 95))
+            d.polygon([(128, 72), (186, 178), (70, 178)], fill=(255, 255, 255, 215))
+        cov = Image.alpha_composite(cov, ov)
         cov.convert("RGB").save(ASSETS / "placeholders" / f"cover_{tag}.png", "PNG")
 
-        # 960x544 hero backdrop (480x272 saved compactly for fast Vita load)
-        hero = make_gradient(480, 272, c1, (c2[0] // 2 + 15, c2[1] // 2 + 15, c2[2] // 2 + 20), diagonal=True)
-        hero = draw_soft_orb(hero, 120 + idx * 35, 90, 110, (*accent, 115))
-        hero = draw_soft_orb(hero, 360 - idx * 20, 190, 120, (*c2, 105))
+        # 480x272 rich scenic hero backdrop
+        hero = make_gradient(480, 272, c1, c2, diagonal=True)
+        hero = draw_soft_orb(hero, 110 + idx * 32, 82, 124, (*accent, 135))
+        hero = draw_soft_orb(hero, 372 - idx * 18, 190, 136, (255, 255, 255, 75))
+        hov = Image.new("RGBA", (480, 272), (0, 0, 0, 0))
+        hd = ImageDraw.Draw(hov)
+        hd.polygon([(0, 224), (132, 144), (242, 206), (356, 126), (480, 204), (480, 272), (0, 272)], fill=(255, 255, 255, 42))
+        hero = Image.alpha_composite(hero, hov)
         hero.convert("RGB").save(ASSETS / "placeholders" / f"hero_{tag}.png", "PNG")
 
 
@@ -230,7 +388,6 @@ def gen_audio():
     write_wav(sfx_dir / "zoom_in.wav", synth_tone(360, 680, 0.10, 0.20))
     write_wav(sfx_dir / "zoom_out.wav", synth_tone(680, 360, 0.10, 0.20))
     write_wav(sfx_dir / "toggle.wav", synth_tone(700, 880, 0.055, 0.20))
-    # Launch chord
     sr = 44100
     n = int(sr * 0.26)
     chord = []
@@ -251,6 +408,7 @@ if __name__ == "__main__":
     gen_fonts()
     gen_sce_sys()
     gen_icons()
+    gen_wallpapers()
     gen_placeholders()
     gen_audio()
-    print("Generated clean placeholder assets in", ASSETS, "and", SCE_SYS)
+    print("Generated Cocoon-styled procedural placeholder assets, icons, wallpapers, and SFX.")

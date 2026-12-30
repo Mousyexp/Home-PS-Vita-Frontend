@@ -33,6 +33,7 @@ set(CORE_SOURCES
   src/data/player_overrides.cpp
   src/data/custom_folders.cpp
   src/data/rom_scanner.cpp
+  src/data/adrenaline_boot.cpp
   src/data/library.cpp
   src/theme/theme_loader.cpp
   src/platform/return_plugins.cpp
@@ -152,6 +153,7 @@ else()
     src/data/player_overrides.cpp
     src/data/custom_folders.cpp
     src/data/rom_scanner.cpp
+    src/data/adrenaline_boot.cpp
     src/data/library.cpp
     src/theme/theme_loader.cpp
     src/platform/return_plugins.cpp

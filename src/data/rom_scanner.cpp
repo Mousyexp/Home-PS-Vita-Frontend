@@ -176,6 +176,12 @@ const std::vector<RomSystemSpec>& default_rom_system_specs() {
             "psp_slate", Color::from_hex(0x6D82B8),
         },
         {
+            PlatformKind::N3ds, "3ds", "Nintendo - Nintendo 3DS", "ux0:data/azahar/roms",
+            {".3ds", ".cci", ".cxi", ".app"},
+            1, LaunchBackend::Azahar, "", "AZAHARPSV",
+            "snes_coral", Color::from_hex(0xFF5D73),
+        },
+        {
             PlatformKind::Dreamcast, "dc", "Sega - Dreamcast", "",
             {".cdi", ".gdi", ".chd"},
             1, LaunchBackend::Flycast, "", "FLYCASTDC",

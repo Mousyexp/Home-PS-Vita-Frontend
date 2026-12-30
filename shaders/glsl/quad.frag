@@ -24,9 +24,14 @@ void main() {
 
     float edge_alpha = 1.0;
     float dist = -10.0;
-    if (r > 0.5 && u_rect.z > 0.0 && u_rect.w > 0.0) {
+    if ((r > 0.5 || u_mode == 4) && u_rect.z > 0.0 && u_rect.w > 0.0) {
         dist = rounded_box_sdf(v_pixel_pos - center, half_size, r);
         edge_alpha = 1.0 - smoothstep(-0.75, 0.75, dist);
+        if (u_mode == 4) {
+            float thickness = max(1.0, u_rim_color.x);
+            float inner_alpha = smoothstep(-thickness - 0.75, -thickness + 0.75, dist);
+            edge_alpha *= inner_alpha;
+        }
         if (edge_alpha <= 0.001) discard;
     }
 

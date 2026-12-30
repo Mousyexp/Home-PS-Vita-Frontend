@@ -325,23 +325,17 @@ void Gl3Renderer::draw_gradient_rect(Rect r, Color t, Color b, float corner_radi
 }
 
 void Gl3Renderer::draw_rect_outline(Rect r, Color c, float thickness, float corner_radius) {
-    // Draw outer rounded shell then four crisp edge bands or SDF rim via border rect
     float t = std::max(1.0f, thickness);
-    if (corner_radius <= 1.0f) {
-        draw_rect({r.x, r.y, r.w, t}, c);
-        draw_rect({r.x, r.y + r.h - t, r.w, t}, c);
-        draw_rect({r.x, r.y + t, t, std::max(0.0f, r.h - 2 * t)}, c);
-        draw_rect({r.x + r.w - t, r.y + t, t, std::max(0.0f, r.h - 2 * t)}, c);
-        return;
-    }
-    // Rounded outline via glass-free 4-edge ring approximation + corner glow using SDF rim trick
-    // Draw subtle transparent quad with rim highlight set to outline color
     const float x0 = r.x, y0 = r.y, x1 = r.x + r.w, y1 = r.y + r.h;
-    // Use 4 strips slightly inset plus rounded corner highlight
-    draw_rect({x0 + corner_radius * 0.4f, y0, std::max(0.0f, r.w - corner_radius * 0.8f), t}, c, t * 0.5f);
-    draw_rect({x0 + corner_radius * 0.4f, y1 - t, std::max(0.0f, r.w - corner_radius * 0.8f), t}, c, t * 0.5f);
-    draw_rect({x0, y0 + corner_radius * 0.4f, t, std::max(0.0f, r.h - corner_radius * 0.8f)}, c, t * 0.5f);
-    draw_rect({x1 - t, y0 + corner_radius * 0.4f, t, std::max(0.0f, r.h - corner_radius * 0.8f)}, c, t * 0.5f);
+    Vertex v[6] = {
+        {x0, y0, 0, 0, c.r, c.g, c.b, c.a},
+        {x1, y0, 1, 0, c.r, c.g, c.b, c.a},
+        {x1, y1, 1, 1, c.r, c.g, c.b, c.a},
+        {x0, y0, 0, 0, c.r, c.g, c.b, c.a},
+        {x1, y1, 1, 1, c.r, c.g, c.b, c.a},
+        {x0, y1, 0, 1, c.r, c.g, c.b, c.a},
+    };
+    draw_quad_internal(v, white_tex_, 4, r, corner_radius, {t, 0.0f, 0.0f, 0.0f});
 }
 
 void Gl3Renderer::draw_textured_rect(Rect r, TextureId tex, Color tint, float corner_radius) {

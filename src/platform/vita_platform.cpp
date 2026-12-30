@@ -26,6 +26,7 @@
 #include <sstream>
 
 #include "core/config.hpp"
+#include "data/adrenaline_boot.hpp"
 #include "data/sfo_parser.hpp"
 #include "platform/return_plugins.hpp"
 
@@ -266,11 +267,13 @@ std::string VitaPlatform::installed_runners_summary() {
     struct RunnerCheck { const char* tid; const char* name; };
     static constexpr RunnerCheck kRunners[] = {
         {"PSPEMUCFW", "Adrenaline"},
+        {"RETROLNCR", "AdrBooter"},
         {"RETROVITA", "RetroArch"},
         {"EMU4VPLUS", "Emu4Vita++"},
         {"DEDALOX64", "DaedalusX64"},
         {"FLYCASTDC", "Flycast"},
         {"DSVITA000", "DSVita"},
+        {"AZAHARPSV", "Azahar 3DS"},
         {"FAKE00008", "FAKE-08"},
     };
     std::string list;
@@ -334,16 +337,27 @@ LaunchResult VitaPlatform::launch_game(const GameItem& item, bool mock_mode) {
     std::string target_tid = item.title_id;
 
     switch (item.backend) {
-        case LaunchBackend::RetroArch:   target_tid = "RETROVITA"; break;
+        case LaunchBackend::RetroArch:    target_tid = "RETROVITA"; break;
         case LaunchBackend::Emu4VitaPlus: target_tid = "EMU4VPLUS"; break;
-        case LaunchBackend::DaedalusX64: target_tid = "DEDALOX64"; break;
-        case LaunchBackend::Flycast:     target_tid = "FLYCASTDC"; break;
-        case LaunchBackend::DSVita:      target_tid = "DSVITA000"; break;
-        case LaunchBackend::Fake08:      target_tid = "FAKE00008"; break;
-        case LaunchBackend::AdrenalineAutorun:
-            target_tid = "PSPEMUCFW";
-            write_small_file("ux0:pspemu/PSP/GAME/BOOT/target_path.txt", item.rom_path);
+        case LaunchBackend::DaedalusX64:  target_tid = "DEDALOX64"; break;
+        case LaunchBackend::Flycast:      target_tid = "FLYCASTDC"; break;
+        case LaunchBackend::DSVita:       target_tid = "DSVITA000"; break;
+        case LaunchBackend::Fake08:       target_tid = "FAKE00008"; break;
+        case LaunchBackend::Azahar:       target_tid = "AZAHARPSV"; break;
+        case LaunchBackend::AdrenalineAutorun: {
+            // Prefer Adrenaline Bubble Booter (RETROLNCR/data/boot.bin) when installed for true bubble-less boot
+            AdrenalineBootConfig bcfg;
+            bcfg.rom_path = item.rom_path;
+            if (write_adrenaline_boot_bin("ux0:app/RETROLNCR/data", bcfg)) {
+                target_tid = "RETROLNCR";
+                uri = build_vita_app_uri("RETROLNCR");
+            } else {
+                target_tid = "PSPEMUCFW";
+                write_small_file("ux0:pspemu/PSP/GAME/BOOT/target_path.txt", item.rom_path);
+                uri = build_vita_app_uri("PSPEMUCFW");
+            }
             break;
+        }
         default:
             break;
     }

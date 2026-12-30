@@ -434,12 +434,37 @@ void GxmRenderer::draw_gradient_rect(Rect r, Color top, Color bottom, float corn
     }
 }
 
-void GxmRenderer::draw_rect_outline(Rect r, Color color, float thickness, float /*corner_radius*/) {
+void GxmRenderer::draw_rect_outline(Rect r, Color color, float thickness, float corner_radius) {
     float t = std::max(1.0f, thickness);
-    draw_rect({r.x, r.y, r.w, t}, color);
-    draw_rect({r.x, r.y + r.h - t, r.w, t}, color);
-    draw_rect({r.x, r.y + t, t, std::max(0.0f, r.h - 2.0f * t)}, color);
-    draw_rect({r.x + r.w - t, r.y + t, t, std::max(0.0f, r.h - 2.0f * t)}, color);
+    float rad = std::min(corner_radius, std::min(r.w, r.h) * 0.5f);
+    if (rad <= 2.0f || in_blur_capture_) {
+        draw_rect({r.x, r.y, r.w, t}, color);
+        draw_rect({r.x, r.y + r.h - t, r.w, t}, color);
+        draw_rect({r.x, r.y + t, t, std::max(0.0f, r.h - 2.0f * t)}, color);
+        draw_rect({r.x + r.w - t, r.y + t, t, std::max(0.0f, r.h - 2.0f * t)}, color);
+        return;
+    }
+    // Straight segments between corner tangents + smooth quarter-circle arcs
+    draw_rect({r.x + rad, r.y, std::max(0.0f, r.w - 2.0f * rad), t}, color);
+    draw_rect({r.x + rad, r.y + r.h - t, std::max(0.0f, r.w - 2.0f * rad), t}, color);
+    draw_rect({r.x, r.y + rad, t, std::max(0.0f, r.h - 2.0f * rad)}, color);
+    draw_rect({r.x + r.w - t, r.y + rad, t, std::max(0.0f, r.h - 2.0f * rad)}, color);
+
+    const uint32_t abgr = color.to_abgr8();
+    const float mid_r = std::max(1.0f, rad - t * 0.5f);
+    const float half_t = t * 0.5f;
+    const float cx[4] = {r.x + rad, r.x + r.w - rad, r.x + r.w - rad, r.x + rad};
+    const float cy[4] = {r.y + rad, r.y + rad, r.y + r.h - rad, r.y + r.h - rad};
+    const float a0[4] = {3.14159265f, 4.71238898f, 0.0f, 1.57079633f};
+    constexpr int kSteps = 8;
+    for (int corner = 0; corner < 4; ++corner) {
+        for (int s = 0; s <= kSteps; ++s) {
+            float ang = a0[corner] + (1.57079633f * static_cast<float>(s) / kSteps);
+            float px = cx[corner] + std::cos(ang) * mid_r;
+            float py = cy[corner] + std::sin(ang) * mid_r;
+            vita2d_draw_fill_circle(px, py, half_t, abgr);
+        }
+    }
 }
 
 void GxmRenderer::draw_textured_rect(Rect r, TextureId tex, Color tint, float corner_radius) {

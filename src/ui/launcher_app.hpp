@@ -42,7 +42,7 @@ struct StartupOptions {
     int force_grid_rows = 0;         // 0 = use saved/default
     int force_one_row_style = -1;    // -1 = use saved/default
     int force_overlay = -1;          // -1 = None
-    int force_info_tab = 0;          // 0..3 when forcing GameInfo
+    int force_info_tab = -1;         // -1 = collapsed Cocoon hero+sheet, 0..3 = expanded tab
     int force_surface = -1;          // -1 = saved/default, 0=Glass, 1=Solid
     int force_theme = -1;            // -1 = saved/default, 0=Dark, 1=Light, 2=Oled
     std::string screenshot_path;
@@ -104,6 +104,12 @@ private:
     void export_rtl_theme_if_active();
     void create_custom_folder();
     void add_selected_to_custom_folder();
+
+    void draw_soft_shadow(Rect r, float radius, const ThemePalette& pal);
+    void draw_cocoon_cursor(Rect r, float radius, Color col, CursorStyle style);
+    void draw_cocoon_tile(Rect tile, const GameItem& item, const ThemePalette& pal, bool is_sel, bool is_picked);
+    void draw_wrapped_text(float x, float y, float max_w, const std::string& text,
+                           float font_px, Color color, int max_lines = 4);
 
     void render_backdrop(const ThemePalette& pal, bool for_blur_capture);
     void render_home(const ThemePalette& pal);
