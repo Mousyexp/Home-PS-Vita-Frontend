@@ -3054,10 +3054,19 @@ void LauncherApp::render_hero(const ThemePalette& pal, Rect area) {
         px += cw + 10.0f;
 
         SystemTelemetry tel = platform_.telemetry();
-        std::string open_hint = std::string("Press ") + (tel.enter_is_circle ? "O" : "X") + " to open folder";
-        float hw = renderer_.measure_text(open_hint, 12.5f, true) + 26.0f;
-        renderer_.draw_rect({px, pill_y, hw, 28.0f}, Color{0, 0, 0, 0.28f * text_a}, 14.0f);
-        renderer_.draw_text(px + 13.0f, pill_y + 6.5f, open_hint, 12.5f, Color{1, 1, 1, 0.95f * text_a}, TextAlign::Left, true);
+        std::string open_hint = std::string("Press ") + (tel.enter_is_circle ? "O" : "X") + " to open";
+        float hh = 36.0f;
+        float hy = pill_y + 14.0f - hh * 0.5f;
+        float hw = renderer_.measure_text(open_hint, 14.5f, true) + 58.0f;
+        renderer_.draw_rect({px, hy, hw, hh}, Color{0, 0, 0, 0.42f * text_a}, hh * 0.5f);
+        renderer_.draw_rect_outline({px, hy, hw, hh}, Color{1, 1, 1, 0.22f * text_a}, 1.2f, hh * 0.5f);
+        TextureId g = get_ui_texture(tel.enter_is_circle ? "iisu_glyph_b" : "iisu_glyph_a");
+        if (g != kInvalidTexture) {
+            renderer_.draw_textured_rect({px + 5.0f, hy + 4.0f, 28.0f, 28.0f}, g, {1, 1, 1, text_a});
+        } else {
+            renderer_.draw_rect({px + 5.0f, hy + 4.0f, 28.0f, 28.0f}, Color{1, 1, 1, 0.9f * text_a}, 14.0f);
+        }
+        renderer_.draw_text(px + 41.0f, hy + 9.0f, open_hint, 14.5f, Color{1, 1, 1, text_a}, TextAlign::Left, true);
     } else {
         renderer_.draw_gradient_rect({area.x, area.y, area.w, 54.0f},
                                      Color{0.04f, 0.06f, 0.10f, 0.34f}, Color{0.04f, 0.06f, 0.10f, 0.0f});
@@ -3558,43 +3567,44 @@ void LauncherApp::render_dock(const ThemePalette& pal) {
 
 void LauncherApp::render_corner_hints(const ThemePalette& pal) {
     SystemTelemetry tel = platform_.telemetry();
-    const char* ok_btn = tel.enter_is_circle ? "O" : "X";
-    const char* bk_btn = tel.enter_is_circle ? "X" : "O";
-    float y = settings_.dock_on_top ? (config::kScreenHeight - 46.0f) : (config::kScreenHeight - 58.0f);
+    float y = settings_.dock_on_top ? (config::kScreenHeight - 56.0f) : (config::kScreenHeight - 62.0f);
+    constexpr float kH = 46.0f, kR = 23.0f, kBadge = 30.0f, kTxt = 13.5f;
+    // Vita face buttons mapped onto iiSU's Xbox-style glyph art by position
+    // (bottom = A, right = B, left = X, top = Y).
+    const char* ok_glyph = tel.enter_is_circle ? "iisu_glyph_b" : "iisu_glyph_a";
+    const char* bk_glyph = tel.enter_is_circle ? "iisu_glyph_a" : "iisu_glyph_b";
 
-    // Bottom-Left Cocoon Corner Pill
-    Rect lp{22.0f, y, 224.0f, 40.0f};
-    draw_soft_shadow(lp, 20.0f, pal);
-    renderer_.draw_glass_panel(lp, pal.pill_bg, pal.glass_rim, 20.0f, settings_.surface_material);
-
-    auto draw_btn_pair = [&](float bx, const char* key, const char* txt) {
-        renderer_.draw_rect({bx, lp.y + 9.0f, 22.0f, 22.0f}, pal.badge_bg, 11.0f);
-        renderer_.draw_text(bx + 11.0f, lp.y + 13.0f, key, 11.0f, pal.text_primary, TextAlign::Center, true);
-        renderer_.draw_text(bx + 27.0f, lp.y + 13.0f, txt, 11.5f, pal.text_secondary, TextAlign::Left, true);
+    auto badge = [&](float bx, float by, const char* tex, const char* fallback) -> float {
+        TextureId id = tex ? get_ui_texture(tex) : kInvalidTexture;
+        if (id != kInvalidTexture) {
+            renderer_.draw_textured_rect({bx, by, kBadge, kBadge}, id, {1, 1, 1, 1});
+            return kBadge;
+        }
+        float bw = std::max(kBadge, renderer_.measure_text(fallback, 12.0f, true) + 16.0f);
+        renderer_.draw_rect({bx, by, bw, kBadge}, Color::from_hex(0x1C1F27, 0.92f), kBadge * 0.5f);
+        renderer_.draw_text(bx + bw * 0.5f, by + 7.5f, fallback, 12.0f, Color{1, 1, 1, 1}, TextAlign::Center, true);
+        return bw;
     };
-    draw_btn_pair(lp.x + 10.0f, ok_btn, "Open");
-    draw_btn_pair(lp.x + 84.0f, bk_btn, "Back");
-    draw_btn_pair(lp.x + 156.0f, "Sq", "Info");
-
-    // Bottom-Right Cocoon Corner Pill
-    Rect rp{config::kScreenWidth - 22.0f - 230.0f, y, 230.0f, 40.0f};
-    draw_soft_shadow(rp, 20.0f, pal);
-    renderer_.draw_glass_panel(rp, pal.pill_bg, pal.glass_rim, 20.0f, settings_.surface_material);
-
-    float rx = rp.x + 11.0f;
-    renderer_.draw_rect({rx, rp.y + 9.0f, 30.0f, 22.0f}, pal.badge_bg, 11.0f);
-    renderer_.draw_text(rx + 15.0f, rp.y + 13.0f, "L/R", 10.5f, pal.text_primary, TextAlign::Center, true);
-    renderer_.draw_textured_rect({rx + 34.0f, rp.y + 11.0f, 18.0f, 18.0f}, get_icon("zoom"), pal.accent_start);
-
-    rx += 60.0f;
-    renderer_.draw_rect({rx, rp.y + 9.0f, 24.0f, 22.0f}, pal.badge_bg, 11.0f);
-    renderer_.draw_text(rx + 12.0f, rp.y + 13.0f, "Tr", 10.5f, pal.text_primary, TextAlign::Center, true);
-    renderer_.draw_textured_rect({rx + 28.0f, rp.y + 11.0f, 18.0f, 18.0f}, get_icon("edit"), pal.text_primary);
-
-    rx += 54.0f;
-    renderer_.draw_rect({rx, rp.y + 9.0f, 42.0f, 22.0f}, pal.badge_bg, 11.0f);
-    renderer_.draw_text(rx + 21.0f, rp.y + 13.0f, "Start", 10.5f, pal.text_primary, TextAlign::Center, true);
-    renderer_.draw_text(rx + 48.0f, rp.y + 13.0f, "Menu", 11.5f, pal.text_secondary, TextAlign::Left, true);
+    struct Hint { const char* tex; const char* fb; const char* txt; };
+    auto pill = [&](float x, bool right_align, std::initializer_list<Hint> hints) {
+        float w = 14.0f;
+        for (const auto& h : hints) {
+            float bw = h.tex ? kBadge : std::max(kBadge, renderer_.measure_text(h.fb, 12.0f, true) + 16.0f);
+            w += bw + 6.0f + renderer_.measure_text(h.txt, kTxt, true) + 12.0f;
+        }
+        w -= 2.0f;
+        Rect p{right_align ? x - w : x, y, w, kH};
+        draw_soft_shadow(p, kR, pal);
+        renderer_.draw_glass_panel(p, pal.pill_bg, pal.glass_rim, kR, settings_.surface_material);
+        float bx = p.x + 8.0f;
+        for (const auto& h : hints) {
+            float bw = badge(bx, p.y + (kH - kBadge) * 0.5f, h.tex, h.fb);
+            renderer_.draw_text(bx + bw + 6.0f, p.y + 14.0f, h.txt, kTxt, pal.text_primary, TextAlign::Left, true);
+            bx += bw + 6.0f + renderer_.measure_text(h.txt, kTxt, true) + 12.0f;
+        }
+    };
+    pill(20.0f, false, {{ok_glyph, "X", "Open"}, {bk_glyph, "O", "Back"}, {"iisu_glyph_x", "Sq", "Info"}});
+    pill(config::kScreenWidth - 20.0f, true, {{"iisu_lb", "L", "Zoom"}, {"iisu_glyph_y", "Tr", "Edit"}, {nullptr, "Start", "Menu"}});
 }
 
 void LauncherApp::render_game_info_overlay(const ThemePalette& pal) {
