@@ -6,10 +6,9 @@
 #include <mutex>
 
 #ifdef __vita__
+#include <curl/curl.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
-#include <psp2/libssl.h>
-#include <psp2/net/http.h>
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
 #include <psp2/sysmodule.h>
@@ -31,11 +30,6 @@ bool g_http_initialized = false;
 #ifdef __vita__
 void* g_net_mem = nullptr;
 
-int vita_ssl_cb(unsigned int /*verify_err*/, SceSslCert* const /*ssl_cert*/[], int /*cert_num*/, void* /*user_arg*/) {
-    // PS Vita's system CA bundle predates modern Cloudflare/Let's Encrypt roots; allow TLS handshake cleanly.
-    return 0;
-}
-
 bool ensure_parent_dirs(const std::string& path) {
     size_t pos = path.find(':');
     size_t start = (pos != std::string::npos) ? pos + 1 : 0;
@@ -48,8 +42,70 @@ bool ensure_parent_dirs(const std::string& path) {
     return true;
 }
 
-HttpResponse vita_http_request(
-    SceHttpMethods method,
+struct MemWriteCtx {
+    std::string* out = nullptr;
+    size_t max_bytes = 0;
+};
+
+size_t curl_mem_write_cb(char* ptr, size_t size, size_t nmemb, void* userdata) {
+    size_t total = size * nmemb;
+    auto* ctx = static_cast<MemWriteCtx*>(userdata);
+    if (!ctx || !ctx->out) return 0;
+    if (ctx->out->size() >= ctx->max_bytes) return 0;
+    size_t take = std::min(total, ctx->max_bytes - ctx->out->size());
+    ctx->out->append(ptr, take);
+    return total;
+}
+
+struct FileWriteCtx {
+    FILE* fp = nullptr;
+    uint64_t written = 0;
+    const std::atomic<bool>* cancel_flag = nullptr;
+};
+
+size_t curl_file_write_cb(char* ptr, size_t size, size_t nmemb, void* userdata) {
+    auto* ctx = static_cast<FileWriteCtx*>(userdata);
+    if (!ctx || !ctx->fp) return 0;
+    if (ctx->cancel_flag && ctx->cancel_flag->load()) return 0;
+    size_t total = size * nmemb;
+    size_t w = std::fwrite(ptr, 1, total, ctx->fp);
+    ctx->written += static_cast<uint64_t>(w);
+    return w;
+}
+
+struct ProgressCtx {
+    std::atomic<float>* progress_out = nullptr;
+    const std::atomic<bool>* cancel_flag = nullptr;
+};
+
+int curl_xfer_progress_cb(void* clientp, curl_off_t dltotal, curl_off_t dlnow,
+                          curl_off_t /*ultotal*/, curl_off_t /*ulnow*/) {
+    auto* ctx = static_cast<ProgressCtx*>(clientp);
+    if (!ctx) return 0;
+    if (ctx->cancel_flag && ctx->cancel_flag->load()) return 1;  // Abort transfer
+    if (ctx->progress_out && dltotal > 0) {
+        float frac = static_cast<float>(dlnow) / static_cast<float>(dltotal);
+        ctx->progress_out->store(std::clamp(frac, 0.0f, 1.0f));
+    }
+    return 0;
+}
+
+void apply_common_vita_curl_opts(CURL* curl, const std::string& url, int timeout_ms) {
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "Cocoon/2.0");
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 6L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
+    // PS Vita lacks system /etc/ssl/certs CA files; OpenSSL TLS 1.2/1.3 still encrypts end-to-end cleanly.
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(std::max(4000, timeout_ms)));
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(std::max(8000, timeout_ms)));
+}
+
+HttpResponse vita_curl_request(
+    const char* method,
     const std::string& url,
     const std::string* post_body,
     const std::vector<std::pair<std::string, std::string>>& headers,
@@ -58,65 +114,47 @@ HttpResponse vita_http_request(
     HttpResponse res;
     http_global_init();
 
-    int tmpl = sceHttpCreateTemplate("Cocoon/2.0", SCE_HTTP_VERSION_1_1, SCE_TRUE);
-    if (tmpl < 0) {
-        res.error = "sceHttpCreateTemplate failed";
+    CURL* curl = curl_easy_init();
+    if (!curl) {
+        res.error = "curl_easy_init failed";
         return res;
     }
 
-    int timeout_us = std::max(2000, timeout_ms) * 1000;
-    sceHttpSetResolveTimeOut(tmpl, timeout_us);
-    sceHttpSetConnectTimeOut(tmpl, timeout_us);
-    sceHttpSetSendTimeOut(tmpl, timeout_us);
-    sceHttpSetRecvTimeOut(tmpl, timeout_us);
-    sceHttpsDisableOption(SCE_HTTPS_FLAG_SERVER_VERIFY);
-    sceHttpsSetSslCallback(tmpl, vita_ssl_cb, nullptr);
-
-    int conn = sceHttpCreateConnectionWithURL(tmpl, url.c_str(), SCE_TRUE);
-    if (conn < 0) {
-        sceHttpDeleteTemplate(tmpl);
-        res.error = "sceHttpCreateConnectionWithURL failed";
-        return res;
+    apply_common_vita_curl_opts(curl, url, timeout_ms);
+    if (std::strcmp(method, "POST") == 0) {
+        curl_easy_setopt(curl, CURLOPT_POST, 1L);
+        if (post_body) {
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, post_body->data());
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(post_body->size()));
+        } else {
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, 0L);
+        }
     }
 
-    SceULong64 content_len = post_body ? static_cast<SceULong64>(post_body->size()) : 0;
-    int req = sceHttpCreateRequestWithURL(conn, method, url.c_str(), content_len);
-    if (req < 0) {
-        sceHttpDeleteConnection(conn);
-        sceHttpDeleteTemplate(tmpl);
-        res.error = "sceHttpCreateRequestWithURL failed";
-        return res;
-    }
-
+    struct curl_slist* hdrs = nullptr;
     for (const auto& kv : headers) {
-        sceHttpAddRequestHeader(req, kv.first.c_str(), kv.second.c_str(), SCE_HTTP_HEADER_OVERWRITE);
+        std::string line = kv.first + ": " + kv.second;
+        hdrs = curl_slist_append(hdrs, line.c_str());
+    }
+    if (hdrs) {
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
     }
 
-    int err = sceHttpSendRequest(req, post_body ? post_body->data() : nullptr,
-                                 post_body ? post_body->size() : 0);
-    if (err < 0) {
-        res.error = "sceHttpSendRequest failed";
+    MemWriteCtx wctx{&res.body, max_bytes};
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_mem_write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &wctx);
+
+    CURLcode cc = curl_easy_perform(curl);
+    if (cc != CURLE_OK) {
+        res.error = curl_easy_strerror(cc);
     } else {
-        int status = 0;
-        if (sceHttpGetStatusCode(req, &status) >= 0) {
-            res.status_code = status;
-        }
-        uint8_t buf[16384];
-        for (;;) {
-            int n = sceHttpReadData(req, buf, sizeof(buf));
-            if (n <= 0) break;
-            if (res.body.size() + static_cast<size_t>(n) > max_bytes) {
-                size_t keep = max_bytes - res.body.size();
-                if (keep > 0) res.body.append(reinterpret_cast<const char*>(buf), keep);
-                break;
-            }
-            res.body.append(reinterpret_cast<const char*>(buf), static_cast<size_t>(n));
-        }
+        long code = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+        res.status_code = static_cast<int>(code);
     }
 
-    sceHttpDeleteRequest(req);
-    sceHttpDeleteConnection(conn);
-    sceHttpDeleteTemplate(tmpl);
+    if (hdrs) curl_slist_free_all(hdrs);
+    curl_easy_cleanup(curl);
     return res;
 }
 #else
@@ -245,23 +283,16 @@ void http_global_init() {
     if (sceSysmoduleIsLoaded(SCE_SYSMODULE_NET) != SCE_SYSMODULE_LOADED) {
         sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
     }
-    if (sceSysmoduleIsLoaded(SCE_SYSMODULE_SSL) != SCE_SYSMODULE_LOADED) {
-        sceSysmoduleLoadModule(SCE_SYSMODULE_SSL);
-    }
-    if (sceSysmoduleIsLoaded(SCE_SYSMODULE_HTTP) != SCE_SYSMODULE_LOADED) {
-        sceSysmoduleLoadModule(SCE_SYSMODULE_HTTP);
-    }
     SceNetInitParam net_param{};
-    g_net_mem = std::malloc(128 * 1024);
+    g_net_mem = std::malloc(256 * 1024);
     if (g_net_mem) {
         net_param.memory = g_net_mem;
-        net_param.size = 128 * 1024;
+        net_param.size = 256 * 1024;
         net_param.flags = 0;
         sceNetInit(&net_param);
         sceNetCtlInit();
     }
-    sceSslInit(1024 * 1024);
-    sceHttpInit(1024 * 1024);
+    curl_global_init(CURL_GLOBAL_ALL);
 #endif
     g_http_initialized = true;
 }
@@ -270,8 +301,7 @@ void http_global_shutdown() {
     std::lock_guard<std::mutex> lk(g_http_init_mu);
     if (!g_http_initialized) return;
 #ifdef __vita__
-    sceHttpTerm();
-    sceSslTerm();
+    curl_global_cleanup();
     sceNetCtlTerm();
     sceNetTerm();
     if (g_net_mem) {
@@ -288,7 +318,7 @@ HttpResponse http_get(
     int timeout_ms,
     size_t max_bytes) {
 #ifdef __vita__
-    return vita_http_request(SCE_HTTP_METHOD_GET, url, nullptr, headers, timeout_ms, max_bytes);
+    return vita_curl_request("GET", url, nullptr, headers, timeout_ms, max_bytes);
 #else
     return desktop_curl_request("GET", url, nullptr, headers, timeout_ms, max_bytes);
 #endif
@@ -304,7 +334,7 @@ HttpResponse http_post_json(
     all_headers.emplace_back("Content-Type", "application/json");
     all_headers.emplace_back("Accept", "application/json");
 #ifdef __vita__
-    return vita_http_request(SCE_HTTP_METHOD_POST, url, &json_body, all_headers, timeout_ms, max_bytes);
+    return vita_curl_request("POST", url, &json_body, all_headers, timeout_ms, max_bytes);
 #else
     return desktop_curl_request("POST", url, &json_body, all_headers, timeout_ms, max_bytes);
 #endif
@@ -317,95 +347,60 @@ bool http_download_file(
     const std::atomic<bool>* cancel_flag,
     int timeout_ms) {
     if (url.empty() || dst_path.empty()) return false;
+    if (cancel_flag && cancel_flag->load()) return false;
     std::string tmp_path = dst_path + ".tmp";
 
 #ifdef __vita__
     http_global_init();
     ensure_parent_dirs(dst_path);
 
-    int tmpl = sceHttpCreateTemplate("Cocoon/2.0", SCE_HTTP_VERSION_1_1, SCE_TRUE);
-    if (tmpl < 0) return false;
-    int timeout_us = std::max(3000, timeout_ms) * 1000;
-    sceHttpSetResolveTimeOut(tmpl, timeout_us);
-    sceHttpSetConnectTimeOut(tmpl, timeout_us);
-    sceHttpSetSendTimeOut(tmpl, timeout_us);
-    sceHttpSetRecvTimeOut(tmpl, timeout_us);
-    sceHttpsDisableOption(SCE_HTTPS_FLAG_SERVER_VERIFY);
-    sceHttpsSetSslCallback(tmpl, vita_ssl_cb, nullptr);
+    CURL* curl = curl_easy_init();
+    if (!curl) return false;
 
-    int conn = sceHttpCreateConnectionWithURL(tmpl, url.c_str(), SCE_TRUE);
-    if (conn < 0) {
-        sceHttpDeleteTemplate(tmpl);
-        return false;
-    }
-    int req = sceHttpCreateRequestWithURL(conn, SCE_HTTP_METHOD_GET, url.c_str(), 0);
-    if (req < 0) {
-        sceHttpDeleteConnection(conn);
-        sceHttpDeleteTemplate(tmpl);
+    FILE* fp = std::fopen(tmp_path.c_str(), "wb");
+    if (!fp) {
+        curl_easy_cleanup(curl);
         return false;
     }
 
-    bool ok = false;
-    if (sceHttpSendRequest(req, nullptr, 0) >= 0) {
-        int status = 0;
-        sceHttpGetStatusCode(req, &status);
-        SceULong64 total_len = 0;
-        sceHttpGetResponseContentLength(req, &total_len);
-        if (status >= 200 && status < 300) {
-            FILE* fp = std::fopen(tmp_path.c_str(), "wb");
-            if (fp) {
-                uint8_t buf[32768];
-                SceULong64 got = 0;
-                bool aborted = false;
-                for (;;) {
-                    if (cancel_flag && cancel_flag->load()) {
-                        aborted = true;
-                        break;
-                    }
-                    int n = sceHttpReadData(req, buf, sizeof(buf));
-                    if (n < 0) {
-                        aborted = true;
-                        break;
-                    }
-                    if (n == 0) break;
-                    if (std::fwrite(buf, 1, static_cast<size_t>(n), fp) != static_cast<size_t>(n)) {
-                        aborted = true;
-                        break;
-                    }
-                    got += static_cast<SceULong64>(n);
-                    if (progress_out && total_len > 0) {
-                        progress_out->store(std::clamp(static_cast<float>(got) / static_cast<float>(total_len), 0.0f, 1.0f));
-                    }
-                }
-                std::fclose(fp);
-                if (!aborted && got > 0) {
-                    std::remove(dst_path.c_str());
-                    ok = (std::rename(tmp_path.c_str(), dst_path.c_str()) == 0);
-                    if (ok && progress_out) progress_out->store(1.0f);
-                } else {
-                    std::remove(tmp_path.c_str());
-                }
-            }
+    apply_common_vita_curl_opts(curl, url, timeout_ms);
+    FileWriteCtx fctx{fp, 0, cancel_flag};
+    ProgressCtx pctx{progress_out, cancel_flag};
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_file_write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &fctx);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_xfer_progress_cb);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &pctx);
+
+    CURLcode cc = curl_easy_perform(curl);
+    long status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    std::fclose(fp);
+    curl_easy_cleanup(curl);
+
+    bool cancelled = (cancel_flag && cancel_flag->load());
+    if (cc == CURLE_OK && status >= 200 && status < 300 && !cancelled && fctx.written > 0) {
+        std::remove(dst_path.c_str());
+        if (std::rename(tmp_path.c_str(), dst_path.c_str()) == 0) {
+            if (progress_out) progress_out->store(1.0f);
+            return true;
         }
     }
-
-    sceHttpDeleteRequest(req);
-    sceHttpDeleteConnection(conn);
-    sceHttpDeleteTemplate(tmpl);
-    return ok;
+    std::remove(tmp_path.c_str());
+    return false;
 #else
-    if (cancel_flag && cancel_flag->load()) return false;
     // Create parent directory if needed
     size_t slash = dst_path.rfind('/');
     if (slash != std::string::npos) {
         std::string dir = dst_path.substr(0, slash);
-        pid_t mp = fork();
-        if (mp == 0) {
+        pid_t mpid = fork();
+        if (mpid == 0) {
             execlp("mkdir", "mkdir", "-p", dir.c_str(), nullptr);
             _exit(127);
-        } else if (mp > 0) {
-            int st = 0;
-            waitpid(mp, &st, 0);
+        }
+        if (mpid > 0) {
+            int ms = 0;
+            waitpid(mpid, &ms, 0);
         }
     }
 
@@ -418,23 +413,25 @@ bool http_download_file(
             dup2(devnull, STDERR_FILENO);
             close(devnull);
         }
-        std::string t_str = std::to_string(std::max(5, timeout_ms / 1000));
-        execlp("curl", "curl", "-sS", "-f", "-L",
-               "--connect-timeout", t_str.c_str(),
-               "--max-time", t_str.c_str(),
+        std::string cto = std::to_string(std::max(5, timeout_ms / 1000));
+        std::string mto = std::to_string(std::max(15, timeout_ms / 1000));
+        execlp("curl", "curl", "-sS", "-L", "-f",
+               "--connect-timeout", cto.c_str(),
+               "--max-time", mto.c_str(),
                "-A", "Cocoon/2.0",
                "-o", tmp_path.c_str(),
-               url.c_str(),
-               nullptr);
+               url.c_str(), nullptr);
         _exit(127);
     }
 
-    int st = 0;
-    waitpid(pid, &st, 0);
-    if (WIFEXITED(st) && WEXITSTATUS(st) == 0) {
-        if (progress_out) progress_out->store(1.0f);
+    int wstatus = 0;
+    waitpid(pid, &wstatus, 0);
+    if (WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0) {
         std::remove(dst_path.c_str());
-        return std::rename(tmp_path.c_str(), dst_path.c_str()) == 0;
+        if (std::rename(tmp_path.c_str(), dst_path.c_str()) == 0) {
+            if (progress_out) progress_out->store(1.0f);
+            return true;
+        }
     }
     std::remove(tmp_path.c_str());
     return false;

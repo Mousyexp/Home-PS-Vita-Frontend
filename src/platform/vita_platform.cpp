@@ -108,6 +108,7 @@ void VitaPlatform::preload_all_sfx() {
         "log_cursor", "log_select", "log_back",
         "picnic_cursor", "picnic_select", "picnic_back",
         "grub_hi", "grub_bye",
+        "iisu_open_apps", "iisu_exit_apps", "iisu_key_click", "iisu_menu_nav",
     };
     for (const char* name : kAllSfx) {
         std::vector<int16_t> pcm;

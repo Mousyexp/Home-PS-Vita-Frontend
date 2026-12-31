@@ -671,6 +671,8 @@ IgdbResult parse_igdb_json(const std::string& json) {
         res.banner_url = std::string(kIgdbImageBase) + "t_720p/" + art_id + ".jpg";
     } else if (!ss_id.empty()) {
         res.banner_url = std::string(kIgdbImageBase) + "t_720p/" + ss_id + ".jpg";
+    } else if (!cover_id.empty()) {
+        res.banner_url = std::string(kIgdbImageBase) + "t_720p/" + cover_id + ".jpg";
     }
     if (!ss_id.empty()) {
         res.screenshot_url = std::string(kIgdbImageBase) + "t_screenshot_med/" + ss_id + ".jpg";

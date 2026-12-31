@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 # Single source of truth for application display name and Vita identity
 set(APP_DISPLAY_NAME "Cocoon" CACHE STRING "User-facing launcher display name")
 set(APP_TITLE_ID     "COCOON001" CACHE STRING "PS Vita 9-character Title ID")
-set(APP_VERSION      "00.40" CACHE STRING "PS Vita SFO version (MM.mm)")
+set(APP_VERSION      "00.50" CACHE STRING "PS Vita SFO version (MM.mm)")
 option(COCOON_DEFAULT_MOCK_MODE "Start in Mock Mode by default (useful for Vita3K daily testing)" OFF)
 
 project(cocoon-vita LANGUAGES CXX)
@@ -66,17 +66,24 @@ if(VITA)
     "${VITASDK}/arm-vita-eabi/include/freetype2"
   )
 
+  target_compile_definitions(${PROJECT_NAME} PRIVATE CURL_STATICLIB)
+
   target_link_libraries(${PROJECT_NAME}
     vita2d
     freetype
     png
     jpeg
+    curl
+    ssl
+    crypto
+    zstd
     z
     bz2
     m
     SceDisplay_stub
     SceGxm_stub
     SceSysmodule_stub
+    SceSysmem_stub
     SceCommonDialog_stub
     SceSqlite_stub
     SceAVConfig_stub
@@ -88,11 +95,10 @@ if(VITA)
     SceRtc_stub
     SceNet_stub
     SceNetCtl_stub
-    SceHttp_stub
-    SceSsl_stub
     SceAudio_stub
     SceIofilemgr_stub
     SceKernelThreadMgr_stub
+    SceKernelModulemgr_stub
     SceProcessmgr_stub
     SceLibKernel_stub
   )
