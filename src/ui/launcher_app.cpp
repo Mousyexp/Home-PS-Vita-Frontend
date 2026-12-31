@@ -3059,12 +3059,9 @@ void LauncherApp::render_hero(const ThemePalette& pal, Rect area) {
         float hw = renderer_.measure_text(open_hint, 14.5f, true) + 58.0f;
         renderer_.draw_rect({px, hy, hw, hh}, Color{0, 0, 0, 0.42f * text_a}, hh * 0.5f);
         renderer_.draw_rect_outline({px, hy, hw, hh}, Color{1, 1, 1, 0.22f * text_a}, 1.2f, hh * 0.5f);
-        TextureId g = get_ui_texture(tel.enter_is_circle ? "iisu_glyph_b" : "iisu_glyph_a");
-        if (g != kInvalidTexture) {
-            renderer_.draw_textured_rect({px + 5.0f, hy + 4.0f, 28.0f, 28.0f}, g, {1, 1, 1, text_a});
-        } else {
-            renderer_.draw_rect({px + 5.0f, hy + 4.0f, 28.0f, 28.0f}, Color{1, 1, 1, 0.9f * text_a}, 14.0f);
-        }
+        renderer_.draw_rect({px + 5.0f, hy + 4.0f, 28.0f, 28.0f}, Color{1, 1, 1, 0.92f * text_a}, 14.0f);
+        renderer_.draw_text(px + 19.0f, hy + 10.0f, tel.enter_is_circle ? "O" : "X", 13.0f,
+                            Color::from_hex(0x1C1F27, text_a), TextAlign::Center, true);
         renderer_.draw_text(px + 41.0f, hy + 9.0f, open_hint, 14.5f, Color{1, 1, 1, text_a}, TextAlign::Left, true);
     } else {
         renderer_.draw_gradient_rect({area.x, area.y, area.w, 54.0f},
@@ -3603,8 +3600,12 @@ void LauncherApp::render_corner_hints(const ThemePalette& pal) {
             bx += bw + 6.0f + renderer_.measure_text(h.txt, kTxt, true) + 12.0f;
         }
     };
-    pill(20.0f, false, {{ok_glyph, "X", "Open"}, {bk_glyph, "O", "Back"}, {"iisu_glyph_x", "Sq", "Info"}});
-    pill(config::kScreenWidth - 20.0f, true, {{"iisu_lb", "L", "Zoom"}, {"iisu_glyph_y", "Tr", "Edit"}, {nullptr, "Start", "Menu"}});
+    // Face buttons keep Vita symbols (iiSU glyph art is A/B/X/Y which would mislabel Vita buttons).
+    (void)ok_glyph; (void)bk_glyph;
+    const char* ok_t = tel.enter_is_circle ? "O" : "X";
+    const char* bk_t = tel.enter_is_circle ? "X" : "O";
+    pill(20.0f, false, {{nullptr, ok_t, "Open"}, {nullptr, bk_t, "Back"}, {nullptr, "Sq", "Info"}});
+    pill(config::kScreenWidth - 20.0f, true, {{"iisu_lb", "L", "Zoom"}, {nullptr, "Tr", "Edit"}, {nullptr, "Start", "Menu"}});
 }
 
 void LauncherApp::render_game_info_overlay(const ThemePalette& pal) {
