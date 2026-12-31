@@ -33,3 +33,4 @@ Thumbs.db
 preview-shots/
 vita3k-test/
 vita-data/
+__pycache__/

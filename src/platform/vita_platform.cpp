@@ -101,6 +101,13 @@ void VitaPlatform::preload_all_sfx() {
         "start_modal_open", "status_open", "status_close", "open_edit",
         "favorite", "hero_info_on", "hero_info_off", "hero_info_tab",
         "page_change", "pickup", "place", "slider_up", "slider_down",
+        "saving", "saving_end", "download_complete", "window_item_pop",
+        "silk_cursor", "silk_select", "silk_back", "silk_carousel",
+        "silk_downloading", "silk_download_complete", "silk_like", "silk_search",
+        "load", "source_loading", "source_loading_complete", "item_animate_in",
+        "log_cursor", "log_select", "log_back",
+        "picnic_cursor", "picnic_select", "picnic_back",
+        "grub_hi", "grub_bye",
     };
     for (const char* name : kAllSfx) {
         std::vector<int16_t> pcm;

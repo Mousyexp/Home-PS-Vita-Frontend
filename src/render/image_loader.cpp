@@ -1,18 +1,135 @@
 #include "render/image_loader.hpp"
 
+#include <jpeglib.h>
 #include <png.h>
 #include <algorithm>
+#include <csetjmp>
 #include <cstdio>
 #include <vector>
 
 namespace cocoon {
 
+namespace {
+
+void downsample_if_oversized(std::vector<uint8_t>& raw, int& w, int& h, int max_dim) {
+    while (w > max_dim || h > max_dim) {
+        int nw = std::max(1, w / 2);
+        int nh = std::max(1, h / 2);
+        std::vector<uint8_t> small(static_cast<size_t>(nw) * static_cast<size_t>(nh) * 4);
+        for (int y = 0; y < nh; ++y) {
+            for (int x = 0; x < nw; ++x) {
+                int sx = x * 2;
+                int sy = y * 2;
+                int sx1 = std::min(w - 1, sx + 1);
+                int sy1 = std::min(h - 1, sy + 1);
+                const uint8_t* p00 = &raw[(static_cast<size_t>(sy) * w + sx) * 4];
+                const uint8_t* p10 = &raw[(static_cast<size_t>(sy) * w + sx1) * 4];
+                const uint8_t* p01 = &raw[(static_cast<size_t>(sy1) * w + sx) * 4];
+                const uint8_t* p11 = &raw[(static_cast<size_t>(sy1) * w + sx1) * 4];
+                uint8_t* dst = &small[(static_cast<size_t>(y) * nw + x) * 4];
+                for (int c = 0; c < 4; ++c) {
+                    dst[c] = static_cast<uint8_t>((int(p00[c]) + int(p10[c]) + int(p01[c]) + int(p11[c])) >> 2);
+                }
+            }
+        }
+        raw.swap(small);
+        w = nw;
+        h = nh;
+    }
+}
+
+struct JpegErrMgr {
+    jpeg_error_mgr pub;
+    jmp_buf setjmp_buffer;
+};
+
+void jpeg_error_exit_cb(j_common_ptr cinfo) {
+    auto* err = reinterpret_cast<JpegErrMgr*>(cinfo->err);
+    longjmp(err->setjmp_buffer, 1);
+}
+
+bool load_jpeg_rgba_fp(FILE* fp, ImageRGBA& out) {
+    std::fseek(fp, 0, SEEK_SET);
+    jpeg_decompress_struct cinfo{};
+    JpegErrMgr jerr{};
+    cinfo.err = jpeg_std_error(&jerr.pub);
+    jerr.pub.error_exit = jpeg_error_exit_cb;
+
+    if (setjmp(jerr.setjmp_buffer)) {
+        jpeg_destroy_decompress(&cinfo);
+        return false;
+    }
+
+    jpeg_create_decompress(&cinfo);
+    jpeg_stdio_src(&cinfo, fp);
+    if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) {
+        jpeg_destroy_decompress(&cinfo);
+        return false;
+    }
+
+    // Use fast DCT scaling on huge IGDB/LaunchBox banners/artworks so PS Vita never spikes RAM!
+    if (cinfo.image_width > 1920 || cinfo.image_height > 1920) {
+        cinfo.scale_num = 1;
+        cinfo.scale_denom = 2;
+    }
+    cinfo.out_color_space = JCS_RGB;
+    cinfo.dct_method = JDCT_FASTEST;
+
+    jpeg_start_decompress(&cinfo);
+    int w = static_cast<int>(cinfo.output_width);
+    int h = static_cast<int>(cinfo.output_height);
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+        jpeg_destroy_decompress(&cinfo);
+        return false;
+    }
+
+    std::vector<uint8_t> raw(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+    std::vector<uint8_t> row_rgb(static_cast<size_t>(w) * 3);
+    while (cinfo.output_scanline < cinfo.output_height) {
+        int y = static_cast<int>(cinfo.output_scanline);
+        JSAMPROW row_ptr = row_rgb.data();
+        jpeg_read_scanlines(&cinfo, &row_ptr, 1);
+        uint8_t* dst = raw.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4;
+        for (int x = 0; x < w; ++x) {
+            dst[x * 4 + 0] = row_rgb[x * 3 + 0];
+            dst[x * 4 + 1] = row_rgb[x * 3 + 1];
+            dst[x * 4 + 2] = row_rgb[x * 3 + 2];
+            dst[x * 4 + 3] = 255;
+        }
+    }
+
+    jpeg_finish_decompress(&cinfo);
+    jpeg_destroy_decompress(&cinfo);
+
+    downsample_if_oversized(raw, w, h, 960);
+    out.width = w;
+    out.height = h;
+    out.pixels = std::move(raw);
+    return true;
+}
+
+}  // namespace
+
+// Decodes both PNG and JPEG images transparently (keeping existing function name for zero churn).
 bool load_png_rgba(const std::string& path, ImageRGBA& out) {
     FILE* fp = std::fopen(path.c_str(), "rb");
     if (!fp) return false;
 
     uint8_t sig[8]{};
-    if (std::fread(sig, 1, 8, fp) != 8 || png_sig_cmp(sig, 0, 8) != 0) {
+    size_t got = std::fread(sig, 1, 8, fp);
+    if (got < 3) {
+        std::fclose(fp);
+        return false;
+    }
+
+    // JPEG magic bytes (FF D8 FF) — used by IGDB, LaunchBox, and Silk Pod previews!
+    if (sig[0] == 0xFF && sig[1] == 0xD8 && sig[2] == 0xFF) {
+        bool ok = load_jpeg_rgba_fp(fp, out);
+        std::fclose(fp);
+        return ok;
+    }
+
+    if (got != 8 || png_sig_cmp(sig, 0, 8) != 0) {
         std::fclose(fp);
         return false;
     }
@@ -71,31 +188,8 @@ bool load_png_rgba(const std::string& path, ImageRGBA& out) {
     png_destroy_read_struct(&png, &info, nullptr);
     std::fclose(fp);
 
-    // Downsample oversized textures (>1024px) so huge RetroFlow/HD covers never exhaust PS Vita CDRAM
-    while (w > 1024 || h > 1024) {
-        int nw = std::max(1, w / 2);
-        int nh = std::max(1, h / 2);
-        std::vector<uint8_t> small(static_cast<size_t>(nw) * static_cast<size_t>(nh) * 4);
-        for (int y = 0; y < nh; ++y) {
-            for (int x = 0; x < nw; ++x) {
-                int sx = x * 2;
-                int sy = y * 2;
-                int sx1 = std::min(w - 1, sx + 1);
-                int sy1 = std::min(h - 1, sy + 1);
-                const uint8_t* p00 = &raw[(static_cast<size_t>(sy) * w + sx) * 4];
-                const uint8_t* p10 = &raw[(static_cast<size_t>(sy) * w + sx1) * 4];
-                const uint8_t* p01 = &raw[(static_cast<size_t>(sy1) * w + sx) * 4];
-                const uint8_t* p11 = &raw[(static_cast<size_t>(sy1) * w + sx1) * 4];
-                uint8_t* dst = &small[(static_cast<size_t>(y) * nw + x) * 4];
-                for (int c = 0; c < 4; ++c) {
-                    dst[c] = static_cast<uint8_t>((int(p00[c]) + int(p10[c]) + int(p01[c]) + int(p11[c])) >> 2);
-                }
-            }
-        }
-        raw.swap(small);
-        w = nw;
-        h = nh;
-    }
+    // Downsample oversized textures (>960px) so huge scraped banners/covers never exhaust PS Vita CDRAM
+    downsample_if_oversized(raw, w, h, 960);
 
     out.width = w;
     out.height = h;

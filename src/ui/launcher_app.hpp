@@ -12,6 +12,8 @@
 #include "data/rom_scanner.hpp"
 #include "data/trophy_reader.hpp"
 #include "data/user_meta.hpp"
+#include "net/scraper.hpp"
+#include "net/silk_pod.hpp"
 #include "platform/platform.hpp"
 #include "render/async_image_loader.hpp"
 #include "render/renderer.hpp"
@@ -53,6 +55,8 @@ enum class AppOverlay {
     PlayerPicker,
     ScanSettings,
     Diagnostics,
+    SilkPod,
+    Scrape,
 };
 
 struct StartupOptions {
@@ -64,6 +68,7 @@ struct StartupOptions {
     int force_info_tab = -1;         // -1 = collapsed Cocoon hero+sheet, 0..3 = expanded tab
     int force_surface = -1;          // -1 = saved/default, 0=Glass, 1=Solid
     int force_theme = -1;            // -1 = saved/default, 0=Dark, 1=Light, 2=Oled
+    bool force_splash_screen = false;
     std::string screenshot_path;
     int screenshot_after_frames = 0;
 };
@@ -88,8 +93,14 @@ private:
     const GameItem* selected_item() const;
 
     void preload_core_assets();
-    void render_splash_frame(const std::string& status_msg);
+    void render_splash_frame(const std::string& status_msg, float progress = 0.5f, float anim_t = 0.0f);
+    void render_animated_splash_overlay(float t_sec, float progress, const std::string& status_msg, float reveal_alpha);
     void load_or_scan_library(bool force_rescan);
+    void apply_scraped_metadata_to_library();
+    void apply_single_scraped_meta(const ScrapedMetadata& m);
+    void start_scrape_single(const GameItem& item);
+    void start_scrape_all_missing(bool overwrite_all);
+    void start_launchbox_db_sync();
     void ensure_picnic_shots_loaded();
     void preload_initial_art();
 
@@ -99,6 +110,7 @@ private:
     TextureId get_texture(const std::string& path, float* out_fade_alpha = nullptr);
     TextureId get_icon(const std::string& name);
     TextureId get_ui_texture(const std::string& name);
+    TextureId get_folder_texture(const GameItem& item);
 
     void update_animations(float dt_sec);
     float smooth_menu_highlight(float target_y);
@@ -129,6 +141,8 @@ private:
     void handle_player_picker_input(const InputState& in);
     void handle_scan_settings_input(const InputState& in);
     void handle_diagnostics_input(const InputState& in);
+    void handle_silk_pod_input(const InputState& in);
+    void handle_scrape_input(const InputState& in);
 
     void activate_selected_item(bool bypass_info);
     void launch_item(const GameItem& item);
@@ -142,6 +156,13 @@ private:
 
     void draw_soft_shadow(Rect r, float radius, const ThemePalette& pal);
     void draw_cocoon_cursor(Rect r, float radius, Color col, CursorStyle style);
+    void draw_cocoon_row_selection(Rect row, Color accent, const ThemePalette& pal, float radius = 14.0f);
+    void draw_cocoon_screen_header(const ThemePalette& pal, const std::string& title,
+                                   const std::string& back_icon = "back",
+                                   const std::string& right_label = "",
+                                   const std::string& right_icon = "",
+                                   Color right_bg = Color{0, 0, 0, 0});
+    void draw_cocoon_slider(Rect track, float frac, Color accent, const ThemePalette& pal);
     void draw_cocoon_tile(Rect tile, const GameItem& item, const ThemePalette& pal, bool is_sel, bool is_picked);
     void draw_wrapped_text(float x, float y, float max_w, const std::string& text,
                            float font_px, Color color, int max_lines = 4);
@@ -172,18 +193,23 @@ private:
     void render_player_picker(const ThemePalette& pal);
     void render_scan_settings(const ThemePalette& pal);
     void render_diagnostics(const ThemePalette& pal);
+    void render_silk_pod(const ThemePalette& pal);
+    void render_scrape_overlay(const ThemePalette& pal);
     void render_toast(const ThemePalette& pal);
 
     IPlatform& platform_;
     IRenderer& renderer_;
     StartupOptions startup_opts_{};
     AsyncImageLoader img_loader_{};
+    ScrapeWorker scrape_worker_{};
+    SilkPodWorker silk_worker_{};
 
     LauncherSettings settings_{};
     SavedSessionState session_{};
     ReturnPluginStatus return_plugin_status_ = ReturnPluginStatus::None;
     LibraryData library_{};
     std::vector<GameItem> active_items_;
+    std::unordered_map<std::string, ScrapedMetadata> scraped_meta_;
 
     // Modular themes, Home presets, per-game player overrides, custom folders, ROM scan dirs & sorting
     std::vector<CustomThemeDef> custom_themes_;
@@ -225,6 +251,9 @@ private:
     int picnic_cursor_ = 0;
     int player_cursor_ = 0;
     int scan_cursor_ = 0;
+    int silk_tab_ = 0;     // 0=Themes, 1=Assets
+    int silk_cursor_ = 0;
+    bool launchbox_db_ready_ = false;
     bool sleep_armed_ = false;
     bool reboot_armed_ = false;
 
@@ -271,10 +300,22 @@ private:
     bool dock_hl_init_ = false;
     std::array<Spring1D, 6> dock_scales_{};
 
-    // Overlay entrance + menu row highlight glide
+    // Overlay entrance + menu row highlight glide + tab/carousel springs
     float overlay_anim_ = 1.0f;
     Spring1D menu_hl_y_{};
     bool menu_hl_init_ = false;
+    Spring1D picnic_slide_{};
+    bool picnic_slide_init_ = false;
+    Spring1D silk_tab_slide_{};
+    Spring1D info_tab_slide_{};
+    float hero_scale_ = 1.0f;
+    float press_bounce_ = 0.0f;
+
+    // Animated Cocoon boot loading screen & home staggered reveal
+    bool boot_splash_active_ = false;
+    float boot_splash_timer_ = 0.0f;
+    std::string boot_splash_status_ = "Waking up Cocoon...";
+    float home_enter_anim_ = 1.0f;
 
     // Low-res cached blur state
     bool blur_dirty_ = true;

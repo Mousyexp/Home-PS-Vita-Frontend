@@ -43,6 +43,8 @@ int main(int argc, char** argv) {
             opts.force_surface = std::stoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--theme") == 0 && i + 1 < argc) {
             opts.force_theme = std::stoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--splash") == 0) {
+            opts.force_splash_screen = true;
         } else if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             opts.screenshot_path = argv[++i];
             opts.screenshot_after_frames = 6;

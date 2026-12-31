@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 # Single source of truth for application display name and Vita identity
 set(APP_DISPLAY_NAME "Cocoon" CACHE STRING "User-facing launcher display name")
 set(APP_TITLE_ID     "COCOON001" CACHE STRING "PS Vita 9-character Title ID")
-set(APP_VERSION      "00.32" CACHE STRING "PS Vita SFO version (MM.mm)")
+set(APP_VERSION      "00.40" CACHE STRING "PS Vita SFO version (MM.mm)")
 option(COCOON_DEFAULT_MOCK_MODE "Start in Mock Mode by default (useful for Vita3K daily testing)" OFF)
 
 project(cocoon-vita LANGUAGES CXX)
@@ -36,6 +36,9 @@ set(CORE_SOURCES
   src/data/adrenaline_boot.cpp
   src/data/user_meta.cpp
   src/data/library.cpp
+  src/net/http_client.cpp
+  src/net/scraper.cpp
+  src/net/silk_pod.cpp
   src/theme/theme_loader.cpp
   src/platform/return_plugins.cpp
   src/render/image_loader.cpp
@@ -85,6 +88,8 @@ if(VITA)
     SceRtc_stub
     SceNet_stub
     SceNetCtl_stub
+    SceHttp_stub
+    SceSsl_stub
     SceAudio_stub
     SceIofilemgr_stub
     SceKernelThreadMgr_stub
@@ -96,7 +101,7 @@ if(VITA)
   set(VITA_MAKE_FSELF_FLAGS "${VITA_MAKE_FSELF_FLAGS} -a 0x2808000000000000")
   set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d PARENTAL_LEVEL=1")
 
-  # Collect placeholder assets + any precompiled .gxp shaders (never bundle libshacccg.suprx!)
+  # Collect real Cocoon assets + any precompiled .gxp shaders (never bundle libshacccg.suprx!)
   file(GLOB_RECURSE ASSET_FILES RELATIVE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/assets/*")
   set(VPK_ASSET_ARGS "")
   foreach(f ${ASSET_FILES})
@@ -124,6 +129,9 @@ else()
   find_package(OpenGL REQUIRED)
   find_package(Freetype REQUIRED)
   find_package(PNG REQUIRED)
+  find_package(JPEG REQUIRED)
+  find_package(ZLIB REQUIRED)
+  find_package(Threads REQUIRED)
 
   add_executable(${PROJECT_NAME}
     src/main.cpp
@@ -144,6 +152,9 @@ else()
     OpenGL::GL
     Freetype::Freetype
     PNG::PNG
+    JPEG::JPEG
+    ZLIB::ZLIB
+    Threads::Threads
   )
 
   enable_testing()
@@ -159,6 +170,9 @@ else()
     src/data/adrenaline_boot.cpp
     src/data/user_meta.cpp
     src/data/library.cpp
+    src/net/http_client.cpp
+    src/net/scraper.cpp
+    src/net/silk_pod.cpp
     src/theme/theme_loader.cpp
     src/platform/return_plugins.cpp
   )
@@ -167,5 +181,6 @@ else()
     "${CMAKE_SOURCE_DIR}/src"
     "${CMAKE_BINARY_DIR}/generated"
   )
+  target_link_libraries(cocoon_tests PRIVATE ZLIB::ZLIB Threads::Threads)
   add_test(NAME cocoon_tests COMMAND cocoon_tests)
 endif()

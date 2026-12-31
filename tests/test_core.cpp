@@ -16,6 +16,8 @@
 #include "data/sfo_parser.hpp"
 #include "data/state_store.hpp"
 #include "data/user_meta.hpp"
+#include "net/scraper.hpp"
+#include "net/silk_pod.hpp"
 #include "platform/return_plugins.hpp"
 #include "theme/theme_loader.hpp"
 
@@ -616,7 +618,85 @@ int main() {
         CHECK(dst_lib.folders.size() == 2);  // PS Vita + GBA smart folders rebuilt!
     }
 
+    // 21. IGDB & LaunchBox Games Database scraper helpers, JSON parsing & metadata persistence
+    {
+        CHECK(clean_game_title_for_scrape("Persona 4 Golden (USA) [Rev 1]") == "Persona 4 Golden");
+        CHECK(clean_game_title_for_scrape("Gravity Rush™ (Europe)") == "Gravity Rush");
+        CHECK(normalize_match_key("The Legend of Zelda: Ocarina of Time") == "thelegendofzeldaocarinaoftime");
+        CHECK(igdb_platform_id(PlatformKind::PsVita) == 46);
+        CHECK(igdb_platform_id(PlatformKind::Psp) == 38);
+        CHECK(igdb_platform_id(PlatformKind::Gba) == 24);
+        CHECK(std::string(launchbox_platform_name(PlatformKind::PsVita)) == "Sony Playstation Vita");
+        CHECK(std::string(launchbox_platform_name(PlatformKind::Ps1)) == "Sony Playstation");
+
+        const std::string igdb_sample = R"({
+          "found": true,
+          "id": 2909,
+          "name": "Persona 4 Golden",
+          "summary": "An enhanced RPG set in rural Inaba.",
+          "developer": "Atlus",
+          "publisher": "Atlus USA",
+          "releaseYear": "2012",
+          "cover": { "image_id": "co1r7f" },
+          "artworks": [{ "image_id": "ar9xy" }],
+          "screenshots": [{ "image_id": "sc7ab" }]
+        })";
+        IgdbResult ir = parse_igdb_json(igdb_sample);
+        CHECK(ir.found);
+        CHECK(ir.name == "Persona 4 Golden");
+        CHECK(ir.developer == "Atlus");
+        CHECK(ir.cover_url.find("co1r7f") != std::string::npos);
+        CHECK(ir.banner_url.find("ar9xy") != std::string::npos);
+
+        std::unordered_map<std::string, ScrapedMetadata> smap;
+        ScrapedMetadata sm;
+        sm.game_id = "PCSE00120";
+        sm.title = "Persona 4 Golden";
+        sm.summary = "An enhanced RPG set in rural Inaba.";
+        sm.developer = "Atlus";
+        sm.release_year = "2012";
+        sm.cover_path = tmp_dir + "/p4g_cover.jpg";
+        sm.hero_path = tmp_dir + "/p4g_hero.jpg";
+        sm.logo_path = tmp_dir + "/p4g_logo.png";
+        sm.source = "IGDB+LaunchBox";
+        smap[sm.game_id] = sm;
+        CHECK(save_scraped_meta(tmp_dir, smap));
+        auto smap_in = load_scraped_meta(tmp_dir);
+        CHECK(smap_in.count("PCSE00120") == 1);
+        CHECK(smap_in["PCSE00120"].developer == "Atlus");
+        CHECK(smap_in["PCSE00120"].logo_path == tmp_dir + "/p4g_logo.png");
+    }
+
+    // 22. Silk Pod catalog JSON parser & offline fallback themes
+    {
+        const std::string silk_sample = R"([
+          {
+            "id": "mint-breeze",
+            "name": "Mint Breeze",
+            "author": "KansoMirai",
+            "description": "Soft spring mint theme with floating cards.",
+            "category": "Light",
+            "version": "1.4.0",
+            "dateAdded": "2026-04-12T00:00:00Z",
+            "downloads": 1240,
+            "likes": 318,
+            "featured": true
+          }
+        ])";
+        auto items = parse_silk_catalog_json(silk_sample, false);
+        CHECK(items.size() == 1);
+        CHECK(items[0].id == "mint-breeze");
+        CHECK(items[0].name == "Mint Breeze");
+        CHECK(items[0].author == "KansoMirai");
+        CHECK(items[0].downloads == 1240);
+        CHECK(items[0].likes == 318);
+        CHECK(items[0].featured == true);
+
+        auto fallbacks = builtin_silk_fallback_items();
+        CHECK(fallbacks.size() >= 4);
+    }
+
     std::filesystem::remove_all(tmp_dir);
-    std::printf("ALL 20 COCOON CORE UNIT TEST SUITES PASSED!\n");
+    std::printf("ALL 22 COCOON CORE UNIT TEST SUITES PASSED!\n");
     return 0;
 }

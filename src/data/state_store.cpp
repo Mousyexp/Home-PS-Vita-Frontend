@@ -78,6 +78,7 @@ bool save_settings_and_state(const std::string& dir_path,
     ofs << "corner_hints=" << (s.corner_hints ? 1 : 0) << "\n";
     ofs << "mock_mode=" << (s.mock_mode ? 1 : 0) << "\n";
     ofs << "sound_enabled=" << (s.sound_enabled ? 1 : 0) << "\n";
+    ofs << "scrape_source_mode=" << s.scrape_source_mode << "\n";
 
     ofs << "active_folder_id=" << escape_val(st.active_folder_id) << "\n";
     ofs << "selected_item_id=" << escape_val(st.selected_item_id) << "\n";
@@ -125,6 +126,7 @@ bool load_settings_and_state(const std::string& dir_path,
     s.corner_hints = parse_bool(kv, "corner_hints", true);
     s.mock_mode = parse_bool(kv, "mock_mode", s.mock_mode);
     s.sound_enabled = parse_bool(kv, "sound_enabled", true);
+    s.scrape_source_mode = std::clamp(parse_int(kv, "scrape_source_mode", 0), 0, 2);
 
     st.active_folder_id = parse_str(kv, "active_folder_id", "");
     st.selected_item_id = parse_str(kv, "selected_item_id", "");

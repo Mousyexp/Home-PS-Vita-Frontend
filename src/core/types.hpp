@@ -133,8 +133,13 @@ struct GameItem {
     std::string rom_path;        // Path to ISO/CSO/PBP/ROM
     std::string core_name;       // Libretro / Emu4Vita++ core name
 
-    std::string cover_path;      // Placeholder or real icon0/cover PNG path
-    std::string hero_path;       // Placeholder or real bg/hero PNG path
+    std::string cover_path;      // Real/scraped icon0/cover PNG or JPG path
+    std::string hero_path;       // Real/scraped banner/fanart PNG or JPG path
+    std::string logo_path;       // Scraped LaunchBox Clear Logo PNG path
+    std::string screenshot_path; // Scraped gameplay screenshot JPG/PNG path
+    std::string developer;       // Scraped developer studio
+    std::string publisher;       // Scraped publisher
+    std::string scrape_source;   // "IGDB", "LaunchBox DB", "IGDB + LaunchBox"
     Color accent_color = Color::from_hex(0x4F8EF7);
 
     int playtime_seconds = 0;
@@ -180,6 +185,7 @@ struct LauncherSettings {
     bool corner_hints = true;
     bool mock_mode = false;
     bool sound_enabled = true;
+    int scrape_source_mode = 0;     // 0=IGDB+LaunchBox, 1=IGDB Only, 2=LaunchBox Only
 };
 
 struct SavedSessionState {
