@@ -3996,46 +3996,75 @@ void LauncherApp::render_settings_overlay(const ThemePalette& pal) {
 void LauncherApp::render_app_drawer(const ThemePalette& pal) {
     float t = std::clamp(overlay_anim_, 0.0f, 1.0f);
     float ease = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
-    float slide_y = (1.0f - ease) * 24.0f;
+    float slide_y = (1.0f - ease) * 40.0f;
+    const Color white{1, 1, 1, ease};
 
-    renderer_.draw_rect({0, 0, 960, 544}, Color{0, 0, 0, (pal.is_light ? 0.30f : 0.52f) * ease});
-    Rect panel{96, 44.0f + slide_y, 768, 456};
-    draw_soft_shadow(panel, 24.0f, pal);
-    renderer_.draw_glass_panel(panel, pal.card_bg, pal.glass_rim, 24.0f, settings_.surface_material);
+    // iiSU All Apps: full-screen dotted backdrop
+    Color bg = pal.is_light ? Color::from_hex(0xEEF1F6, ease) : Color::from_hex(0x12151C, ease);
+    renderer_.draw_rect({0, 0, 960, 544}, bg);
+    TextureId dots = get_ui_texture(pal.is_light ? "iisu_dots_light" : "iisu_dots_dark");
+    if (dots != kInvalidTexture) renderer_.draw_textured_rect({0, 0, 960, 544}, dots, {1, 1, 1, ease});
 
-    renderer_.draw_textured_rect({panel.x + 22.0f, panel.y + 16.0f, 22.0f, 22.0f},
-                                 get_icon("apps"), pal.accent_start);
-    renderer_.draw_text(panel.x + 52.0f, panel.y + 15.0f,
-                        "App Drawer  (" + std::to_string(library_.games.size()) + " Titles)",
-                        19.0f, pal.text_primary, TextAlign::Left, true);
+    const int total = static_cast<int>(library_.games.size());
+    constexpr int kCols = 6;
+    constexpr float kCardW = 132.0f, kCardH = 150.0f, kGapX = 16.0f, kGapY = 18.0f;
+    const float grid_x = (960.0f - (kCols * kCardW + (kCols - 1) * kGapX)) * 0.5f;
+    const float grid_top = 150.0f;
 
-    int total = static_cast<int>(library_.games.size());
-    int visible = std::min(total, 8);
-    int start = std::max(0, drawer_cursor_ - 3);
-    if (start + visible > total) start = std::max(0, total - visible);
+    // Smooth row scroll so the cursor row stays in view
+    static float s_scroll = 0.0f;
+    int cur = total > 0 ? std::clamp(drawer_cursor_, 0, total - 1) : 0;
+    int row = cur / kCols;
+    float target = std::max(0.0f, (row - 1) * (kCardH + kGapY));
+    if (!startup_opts_.screenshot_path.empty() || t < 0.05f) s_scroll = target;
+    else s_scroll += (target - s_scroll) * std::min(1.0f, frame_dt_ * 14.0f);
 
-    for (int k = 1; k < visible; ++k) {
-        renderer_.draw_rect({panel.x + 26.0f, panel.y + 56.0f + k * 46.0f - 2.0f, panel.w - 52.0f, 1.0f},
-                            pal.is_light ? Color{0.87f, 0.90f, 0.94f, 1.0f} : Color{1, 1, 1, 0.08f});
+    // Cards
+    for (int i = 0; i < total; ++i) {
+        int r = i / kCols, c = i % kCols;
+        float y = grid_top + r * (kCardH + kGapY) - s_scroll + slide_y;
+        if (y > 544.0f || y + kCardH < 110.0f) continue;
+        const auto& g = library_.games[static_cast<size_t>(i)];
+        bool sel = (i == cur);
+        float sc = sel ? 1.08f : 1.0f;
+        float w = kCardW * sc, h = kCardH * sc;
+        float x = grid_x + c * (kCardW + kGapX) - (w - kCardW) * 0.5f;
+        float yy = y - (h - kCardH) * 0.5f;
+        Rect card{x, yy, w, h};
+        draw_soft_shadow(card, 16.0f, pal);
+        renderer_.draw_rect(card, pal.is_light ? white : Color::from_hex(0x232834, ease), 16.0f);
+        Rect art{x + 6, yy + 6, w - 12, w - 12};
+        renderer_.draw_textured_rect(art, get_texture(g.cover_path), white, 12.0f);
+        renderer_.draw_text(x + w * 0.5f, art.y + art.h + 6.0f, g.title, 11.5f, pal.text_primary.with_alpha(ease),
+                            TextAlign::Center, true);
+        renderer_.draw_rect({x + w - 44, yy + 10, 34, 18}, Color{0, 0, 0, 0.55f * ease}, 9.0f);
+        renderer_.draw_text(x + w - 27, yy + 12, platform_short_name(g.platform), 10.5f, white, TextAlign::Center, true);
+        if (sel) {
+            float pulse = 0.75f + 0.25f * std::sin(anim_time_ * 5.0f);
+            renderer_.draw_rect_outline({x - 3, yy - 3, w + 6, h + 6}, pal.accent_start.with_alpha(pulse * ease), 3.5f, 18.0f);
+        }
     }
-    if (visible > 0) {
-        int sel_k = std::clamp(drawer_cursor_ - start, 0, visible - 1);
-        float hl_y = smooth_menu_highlight(panel.y + 56.0f + sel_k * 46.0f);
-        draw_cocoon_row_selection({panel.x + 16.0f, hl_y, panel.w - 32.0f, 41.0f}, pal.accent_start, pal, 13.0f);
-    }
 
-    for (int k = 0; k < visible; ++k) {
-        int idx = start + k;
-        const auto& g = library_.games[static_cast<size_t>(idx)];
-        bool sel = (idx == drawer_cursor_);
-        Rect r{panel.x + 16.0f, panel.y + 56.0f + k * 46.0f, panel.w - 32.0f, 41.0f};
-        renderer_.draw_textured_rect({r.x + 10.0f, r.y + 5.5f, 30.0f, 30.0f}, get_texture(g.cover_path), {1, 1, 1, 1}, 7.0f);
-        renderer_.draw_text(r.x + 50.0f, r.y + 11.0f, g.title, 14.5f,
-                            pal.text_primary, TextAlign::Left, true);
-        renderer_.draw_textured_rect({r.x + r.w - 92.0f, r.y + 12.5f, 16.0f, 16.0f},
-                                     get_icon(platform_icon_name(g.platform)), sel ? pal.accent_start : pal.text_secondary);
-        renderer_.draw_text(r.x + r.w - 16.0f, r.y + 11.5f, platform_short_name(g.platform), 12.5f,
-                            sel ? pal.accent_start : pal.text_secondary, TextAlign::Right, true);
+    // Header band (drawn over scrolled cards) with iiSU hero collage
+    Rect head{0, 0, 960, 128};
+    TextureId hero = get_ui_texture(pal.is_light ? "iisu_apps_hero_light" : "iisu_apps_hero_dark");
+    renderer_.draw_rect(head, bg);
+    if (hero != kInvalidTexture) renderer_.draw_textured_rect({0, -76.0f + slide_y * 0.5f, 960, 204}, hero, white);
+    renderer_.draw_gradient_rect({0, 96, 960, 40}, bg.with_alpha(0.0f), bg);
+    TextureId apps_ic = get_ui_texture("iisu_apps_sel");
+    if (apps_ic != kInvalidTexture) renderer_.draw_textured_rect({28, 30, 64, 64}, apps_ic, white);
+    Rect title_pill{100, 42, renderer_.measure_text("All Apps", 26.0f, true) + 110.0f, 42};
+    renderer_.draw_rect(title_pill, Color{0, 0, 0, 0.45f * ease}, 21.0f);
+    renderer_.draw_text(title_pill.x + 18, title_pill.y + 8, "All Apps", 26.0f, white, TextAlign::Left, true);
+    renderer_.draw_text(title_pill.x + title_pill.w - 18, title_pill.y + 13, std::to_string(total) + " titles", 14.0f,
+                        Color{1, 1, 1, 0.8f * ease}, TextAlign::Right, true);
+
+    if (total > 0) {
+        const auto& g = library_.games[static_cast<size_t>(cur)];
+        float tw = std::min(420.0f, renderer_.measure_text(g.title, 15.0f, true) + 40.0f);
+        Rect sp{960 - 28 - tw, 46, tw, 34};
+        renderer_.draw_rect(sp, Color{0, 0, 0, 0.45f * ease}, 17.0f);
+        renderer_.draw_text(sp.x + sp.w * 0.5f, sp.y + 8, g.title, 15.0f, white, TextAlign::Center, true);
     }
 }
 
