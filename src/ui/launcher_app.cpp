@@ -141,8 +141,7 @@ void LauncherApp::preload_core_assets() {
         "grubwalk_0", "grubwalk_1", "grubwalk_2", "grubwalk_3", "grubwalk_4",
         // Real ripped iiSU toolbar icons, shoulder badges, and All Apps / Search art
         "iisu_apps", "iisu_apps_sel", "iisu_search", "iisu_search_sel",
-        "iisu_home", "iisu_home_sel", "iisu_rom", "iisu_rom_sel",
-        "iisu_retro", "iisu_retro_sel", "iisu_friends", "iisu_friends_sel",
+        "iisu_glyph_a", "iisu_glyph_b", "iisu_glyph_x", "iisu_glyph_y",
         "iisu_lb", "iisu_rb", "iisu_lt", "iisu_rt",
         "iisu_apps_hero_light", "iisu_apps_hero_dark",
         "iisu_dots_light", "iisu_dots_dark",
@@ -3577,7 +3576,8 @@ void LauncherApp::render_corner_hints(const ThemePalette& pal) {
     auto badge = [&](float bx, float by, const char* tex, const char* fallback) -> float {
         TextureId id = tex ? get_ui_texture(tex) : kInvalidTexture;
         if (id != kInvalidTexture) {
-            renderer_.draw_textured_rect({bx, by, kBadge, kBadge}, id, {1, 1, 1, 1});
+            renderer_.draw_rect({bx, by, kBadge, kBadge}, Color::from_hex(0x1C1F27, 0.92f), kBadge * 0.5f);
+            renderer_.draw_textured_rect({bx + 3, by + 3, kBadge - 6, kBadge - 6}, id, {1, 1, 1, 1});
             return kBadge;
         }
         float bw = std::max(kBadge, renderer_.measure_text(fallback, 12.0f, true) + 16.0f);
