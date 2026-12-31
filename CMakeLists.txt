@@ -80,6 +80,7 @@ if(VITA)
     z
     bz2
     m
+    pthread
     SceDisplay_stub
     SceGxm_stub
     SceSysmodule_stub
