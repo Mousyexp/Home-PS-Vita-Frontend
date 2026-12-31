@@ -1272,11 +1272,11 @@ void LauncherApp::handle_home_input(const InputState& in) {
             platform_.play_sfx("navigate");
         } else if (has_action(in.pressed, Action::Confirm)) {
             if (dock_index_ == 0) {
-                platform_.play_sfx("select");
+                platform_.play_sfx("iisu_open_apps");
                 drawer_cursor_ = 0;
                 overlay_ = AppOverlay::AppDrawer;
             } else if (dock_index_ == 1) {
-                platform_.play_sfx("select");
+                platform_.play_sfx("iisu_open_apps");
                 search_cursor_ = 0;
                 overlay_ = AppOverlay::Search;
             } else if (dock_index_ == 2) {
@@ -1475,7 +1475,7 @@ void LauncherApp::handle_home_input(const InputState& in) {
             int slot = std::clamp(static_cast<int>((in.touch_pos.x - dock_rect.x) / (dock_rect.w / 6.0f)), 0, 5);
             dock_index_ = slot;
             focus_on_dock_ = true;
-            platform_.play_sfx(slot == 2 ? "silk_select" : "select");
+            platform_.play_sfx(slot == 2 ? "silk_select" : (slot < 2 ? "iisu_open_apps" : "select"));
             if (slot == 0) overlay_ = AppOverlay::AppDrawer;
             else if (slot == 1) overlay_ = AppOverlay::Search;
             else if (slot == 2) {
@@ -3530,9 +3530,11 @@ void LauncherApp::render_dock(const ThemePalette& pal) {
         float lift = std::max(0.0f, (sc - 1.0f) / 0.16f) * 3.0f;
         Color icon_col = Color::from_hex(kColors[i]);
         TextureId pod_tex = kPodUi[i] ? get_ui_texture(kPodUi[i]) : kInvalidTexture;
+        if (i == 0) pod_tex = get_ui_texture(sel ? "iisu_apps_sel" : "iisu_apps");
+        if (i == 1) pod_tex = get_ui_texture(sel ? "iisu_search_sel" : "iisu_search");
 
         if (pod_tex != kInvalidTexture) {
-            float psz = 36.0f * sc;
+            float psz = (i < 2 ? 42.0f : 36.0f) * sc;
             Rect pr{cx - psz * 0.5f, cy - psz * 0.5f - lift, psz, psz};
             renderer_.draw_textured_rect(pr, pod_tex, {1, 1, 1, 1}, 10.0f);
         } else {
@@ -4037,8 +4039,9 @@ void LauncherApp::render_app_drawer(const ThemePalette& pal) {
         renderer_.draw_textured_rect(art, get_texture(g.cover_path), white, 12.0f);
         renderer_.draw_text(x + w * 0.5f, art.y + art.h + 6.0f, g.title, 11.5f, pal.text_primary.with_alpha(ease),
                             TextAlign::Center, true);
-        renderer_.draw_rect({x + w - 44, yy + 10, 34, 18}, Color{0, 0, 0, 0.55f * ease}, 9.0f);
-        renderer_.draw_text(x + w - 27, yy + 12, platform_short_name(g.platform), 10.5f, white, TextAlign::Center, true);
+        float bw = renderer_.measure_text(platform_short_name(g.platform), 10.5f, true) + 14.0f;
+        renderer_.draw_rect({x + w - bw - 10, yy + 10, bw, 18}, Color{0, 0, 0, 0.55f * ease}, 9.0f);
+        renderer_.draw_text(x + w - 10 - bw * 0.5f, yy + 12, platform_short_name(g.platform), 10.5f, white, TextAlign::Center, true);
         if (sel) {
             float pulse = 0.75f + 0.25f * std::sin(anim_time_ * 5.0f);
             renderer_.draw_rect_outline({x - 3, yy - 3, w + 6, h + 6}, pal.accent_start.with_alpha(pulse * ease), 3.5f, 18.0f);
