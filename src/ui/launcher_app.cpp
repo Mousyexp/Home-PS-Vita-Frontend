@@ -4326,38 +4326,36 @@ void LauncherApp::render_quick_settings(const ThemePalette& pal) {
 void LauncherApp::render_search_overlay(const ThemePalette& pal) {
     float t = std::clamp(overlay_anim_, 0.0f, 1.0f);
     float ease = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
-    float slide_y = (1.0f - ease) * 24.0f;
+    float slide_y = (1.0f - ease) * 40.0f;
+    const Color white{1, 1, 1, ease};
 
-    renderer_.draw_rect({0, 0, 960, 544}, Color{0, 0, 0, (pal.is_light ? 0.30f : 0.54f) * ease});
-    Rect panel{60, 34.0f + slide_y, 840, 476};
-    draw_soft_shadow(panel, 24.0f, pal);
-    renderer_.draw_glass_panel(panel, pal.card_bg, pal.glass_rim, 24.0f, settings_.surface_material);
-
+    Color bg = pal.is_light ? Color::from_hex(0xEEF1F6, ease) : Color::from_hex(0x12151C, ease);
+    renderer_.draw_rect({0, 0, 960, 544}, bg);
+    TextureId dots = get_ui_texture(pal.is_light ? "iisu_dots_light" : "iisu_dots_dark");
+    if (dots != kInvalidTexture) renderer_.draw_textured_rect({0, 0, 960, 544}, dots, {1, 1, 1, ease});
+    Color card_col = pal.is_light ? white : Color::from_hex(0x232834, ease);
     Color val_accent = pal.is_light ? pal.accent_start : pal.accent_end;
     auto matches = filter_game_items(library_.games, search_query_, search_platform_filter_);
-    renderer_.draw_textured_rect({panel.x + 22.0f, panel.y + 17.0f, 22.0f, 22.0f},
-                                 get_icon("search"), pal.accent_start);
-    renderer_.draw_text(panel.x + 52.0f, panel.y + 16.0f, "Search Library", 20.5f, pal.text_primary, TextAlign::Left, true);
-    renderer_.draw_text(panel.x + panel.w - 24.0f, panel.y + 20.0f,
-                        std::to_string(matches.size()) + (matches.size() == 1 ? " match" : " matches"),
-                        13.5f, val_accent, TextAlign::Right, true);
 
-    // Query input box
-    Rect input_box{panel.x + 24.0f, panel.y + 50.0f, panel.w - 48.0f, 36.0f};
-    renderer_.draw_rect(input_box, pal.tile_bg, 14.0f);
-    renderer_.draw_rect_outline(input_box, pal.accent_start, 2.0f, 14.0f);
+    // Big rounded search bar
+    Rect bar{60, 26.0f + slide_y, 840, 56};
+    draw_soft_shadow(bar, 28.0f, pal);
+    renderer_.draw_rect(bar, card_col, 28.0f);
+    TextureId s_ic = get_ui_texture("iisu_search_sel");
+    if (s_ic != kInvalidTexture) renderer_.draw_textured_rect({bar.x + 8, bar.y + 4, 48, 48}, s_ic, white);
     bool blink = (static_cast<int>(anim_time_ * 2.0f) % 2 == 0);
     if (search_query_.empty()) {
-        renderer_.draw_text(input_box.x + 14.0f, input_box.y + 9.0f,
-                            "Type to filter titles, or press Square for Vita OSK...",
-                            13.5f, pal.text_secondary);
+        renderer_.draw_text(bar.x + 68, bar.y + 17, "Search your library...  (Square: keyboard)", 17.0f,
+                            pal.text_secondary.with_alpha(ease));
     } else {
-        renderer_.draw_text(input_box.x + 14.0f, input_box.y + 9.0f,
-                            search_query_ + (blink ? "_" : ""),
-                            14.5f, pal.text_primary, TextAlign::Left, true);
+        renderer_.draw_text(bar.x + 68, bar.y + 15, search_query_ + (blink ? "_" : ""), 20.0f,
+                            pal.text_primary.with_alpha(ease), TextAlign::Left, true);
     }
+    renderer_.draw_text(bar.x + bar.w - 24, bar.y + 19,
+                        std::to_string(matches.size()) + (matches.size() == 1 ? " result" : " results"), 14.0f,
+                        val_accent.with_alpha(ease), TextAlign::Right, true);
 
-    // 9 Platform filter chips
+    // Platform chips with LB / RB glyphs at the ends
     struct Chip { const char* label; int filter; };
     static constexpr Chip kChips[9] = {
         {"All", -1},
@@ -4370,55 +4368,57 @@ void LauncherApp::render_search_overlay(const ThemePalette& pal) {
         {"SNES", static_cast<int>(PlatformKind::Snes)},
         {"N64", static_cast<int>(PlatformKind::N64)},
     };
-    float chip_w = 82.0f;
-    float chip_gap = 6.5f;
+    float cy = 96.0f + slide_y;
+    TextureId lb = get_ui_texture("iisu_lb"), rb = get_ui_texture("iisu_rb");
+    if (lb != kInvalidTexture) renderer_.draw_textured_rect({60, cy - 2, 36, 36}, lb, white);
+    if (rb != kInvalidTexture) renderer_.draw_textured_rect({864, cy - 2, 36, 36}, rb, white);
+    float chip_w = 80.0f, chip_gap = 6.0f;
+    float cx0 = 480.0f - (9 * chip_w + 8 * chip_gap) * 0.5f;
     for (int i = 0; i < 9; ++i) {
         bool active = (search_platform_filter_ == kChips[i].filter);
-        Rect cr{panel.x + 24.0f + i * (chip_w + chip_gap), panel.y + 96.0f, chip_w, 26.0f};
-        renderer_.draw_rect(cr, active ? pal.accent_start : pal.tile_bg, 13.0f);
-        renderer_.draw_text(cr.x + cr.w * 0.5f, cr.y + 6.0f, kChips[i].label, 12.2f,
-                            active ? Color{1, 1, 1, 1} : pal.text_secondary, TextAlign::Center, true);
+        Rect cr{cx0 + i * (chip_w + chip_gap), cy, chip_w, 32};
+        renderer_.draw_rect(cr, active ? pal.accent_start.with_alpha(ease) : card_col, 16.0f);
+        renderer_.draw_text(cr.x + cr.w * 0.5f, cr.y + 8, kChips[i].label, 13.5f,
+                            active ? white : pal.text_secondary.with_alpha(ease), TextAlign::Center, true);
     }
 
-    // Filtered results list with Cocoon glowing row cursor!
+    // 2-column result cards
     int total = static_cast<int>(matches.size());
+    const float grid_top = 146.0f;
+    constexpr float kW = 410.0f, kH = 84.0f, kGapX = 20.0f, kGapY = 14.0f;
     if (total == 0) {
-        renderer_.draw_text(panel.x + panel.w * 0.5f, panel.y + 240.0f,
-                            "No matching titles found. Press Triangle to clear filters.",
-                            15.0f, pal.text_secondary, TextAlign::Center);
+        renderer_.draw_text(480, 300, "No matching titles. Press Triangle to clear filters.", 16.0f,
+                            pal.text_secondary.with_alpha(ease), TextAlign::Center, true);
     } else {
-        int clamped_cur = std::clamp(search_cursor_, 0, total - 1);
-        int visible = std::min(total, 6);
-        int start = std::max(0, clamped_cur - 2);
-        if (start + visible > total) start = std::max(0, total - visible);
-
-        for (int k = 1; k < visible; ++k) {
-            renderer_.draw_rect({panel.x + 28.0f, panel.y + 134.0f + k * 48.0f - 2.0f, panel.w - 56.0f, 1.0f},
-                                pal.is_light ? Color{0.87f, 0.90f, 0.94f, 1.0f} : Color{1, 1, 1, 0.08f});
-        }
-        int sel_k = std::clamp(clamped_cur - start, 0, visible - 1);
-        float hl_y = smooth_menu_highlight(panel.y + 134.0f + sel_k * 48.0f);
-        draw_cocoon_row_selection({panel.x + 22.0f, hl_y, panel.w - 44.0f, 43.0f}, pal.accent_start, pal, 13.0f);
-
-        for (int k = 0; k < visible; ++k) {
-            int idx = start + k;
-            const auto* g = matches[static_cast<size_t>(idx)];
-            Rect r{panel.x + 22.0f, panel.y + 134.0f + k * 48.0f, panel.w - 44.0f, 43.0f};
-            renderer_.draw_textured_rect({r.x + 10.0f, r.y + 6.5f, 30.0f, 30.0f}, get_texture(g->cover_path), {1, 1, 1, 1}, 7.0f);
-            renderer_.draw_text(r.x + 50.0f, r.y + 6.0f, g->title, 14.5f,
-                                pal.text_primary, TextAlign::Left, true);
-            std::string sub = std::string(platform_short_name(g->platform)) + "  |  " +
-                              launch_backend_display_name(g->backend);
-            if (!g->core_name.empty()) sub += " (" + g->core_name + ")";
-            renderer_.draw_text(r.x + 50.0f, r.y + 24.0f, sub, 11.8f, pal.text_secondary);
-            renderer_.draw_text(r.x + r.w - 14.0f, r.y + 13.0f, format_playtime(g->playtime_seconds), 12.5f,
-                                val_accent, TextAlign::Right, true);
+        int cur = std::clamp(search_cursor_, 0, total - 1);
+        static float s_scroll = 0.0f;
+        float target = std::max(0.0f, (cur / 2 - 2) * (kH + kGapY));
+        if (!startup_opts_.screenshot_path.empty() || t < 0.05f) s_scroll = target;
+        else s_scroll += (target - s_scroll) * std::min(1.0f, frame_dt_ * 14.0f);
+        for (int i = 0; i < total; ++i) {
+            float y = grid_top + (i / 2) * (kH + kGapY) - s_scroll + slide_y;
+            if (y > 500.0f || y + kH < grid_top - 4) continue;
+            const auto* g = matches[static_cast<size_t>(i)];
+            bool sel = (i == cur);
+            Rect r{480.0f - kW - kGapX * 0.5f + (i % 2) * (kW + kGapX), y, kW, kH};
+            draw_soft_shadow(r, 18.0f, pal);
+            renderer_.draw_rect(r, card_col, 18.0f);
+            renderer_.draw_textured_rect({r.x + 10, r.y + 10, 64, 64}, get_texture(g->cover_path), white, 12.0f);
+            renderer_.draw_text(r.x + 86, r.y + 14, g->title, 16.0f, pal.text_primary.with_alpha(ease), TextAlign::Left, true);
+            std::string sub = std::string(platform_short_name(g->platform)) + "  |  " + launch_backend_display_name(g->backend);
+            renderer_.draw_text(r.x + 86, r.y + 38, sub, 12.5f, pal.text_secondary.with_alpha(ease));
+            renderer_.draw_text(r.x + r.w - 16, r.y + 58, format_playtime(g->playtime_seconds), 12.5f,
+                                val_accent.with_alpha(ease), TextAlign::Right, true);
+            if (sel) {
+                float pulse = 0.75f + 0.25f * std::sin(anim_time_ * 5.0f);
+                renderer_.draw_rect_outline({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, pal.accent_start.with_alpha(pulse * ease), 3.5f, 20.0f);
+            }
         }
     }
-
-    renderer_.draw_text(panel.x + 24.0f, panel.y + panel.h - 28.0f,
-                        "Confirm: Launch   |   L/R: Platform   |   Square: Vita OSK   |   Triangle: Clear   |   Cancel: Close",
-                        11.8f, pal.text_secondary);
+    // Bottom fade so cards slide under the hint bar
+    renderer_.draw_gradient_rect({0, 500, 960, 44}, bg.with_alpha(0.0f), bg);
+    renderer_.draw_text(480, 516, "X: Launch   |   L/R: Platform   |   Square: Keyboard   |   Triangle: Clear   |   O: Close",
+                        13.0f, pal.text_secondary.with_alpha(ease), TextAlign::Center, true);
 }
 
 void LauncherApp::render_player_picker(const ThemePalette& pal) {
