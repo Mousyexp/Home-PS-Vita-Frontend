@@ -108,6 +108,76 @@ bool load_jpeg_rgba_fp(FILE* fp, ImageRGBA& out) {
     return true;
 }
 
+// Some VitaSDK libpng builds have a smaller internal jmp_buf than the
+// application runtime. Using png_jmpbuf then allocates a separate buffer
+// and crashes in png_free_jmpbuf during teardown, even for a valid PNG.
+// Keep recovery storage in our own ABI, per call, including on the art worker.
+struct PngError {
+    std::jmp_buf recovery;
+};
+
+void PNGCBAPI on_png_error(png_structp png, png_const_charp) {
+    auto* error = static_cast<PngError*>(png_get_error_ptr(png));
+    std::longjmp(error->recovery, 1);
+}
+
+// Own vectors in the caller so an image error never jumps past a destructor.
+bool read_pixels(FILE* fp, png_structp png, png_infop info, PngError& error,
+                 int& w, int& h, std::vector<uint8_t>& raw, std::vector<png_bytep>& rows) {
+    if (setjmp(error.recovery)) return false;
+    png_init_io(png, fp);
+    png_set_sig_bytes(png, 8);
+    png_read_info(png, info);
+
+    w = static_cast<int>(png_get_image_width(png, info));
+    h = static_cast<int>(png_get_image_height(png, info));
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+        return false;
+    }
+    png_byte color_type = png_get_color_type(png, info);
+    png_byte bit_depth = png_get_bit_depth(png, info);
+
+    if (bit_depth == 16) png_set_strip_16(png);
+    if (color_type == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
+    if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8) png_set_expand_gray_1_2_4_to_8(png);
+    if (png_get_valid(png, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(png);
+    if (color_type == PNG_COLOR_TYPE_RGB || color_type == PNG_COLOR_TYPE_GRAY ||
+        color_type == PNG_COLOR_TYPE_PALETTE) {
+        png_set_filler(png, 0xFF, PNG_FILLER_AFTER);
+    }
+    if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA) {
+        png_set_gray_to_rgb(png);
+    }
+    png_read_update_info(png, info);
+
+    if (png_get_rowbytes(png, info) != static_cast<size_t>(w) * 4) return false;
+    raw.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+    rows.resize(static_cast<size_t>(h));
+    for (int y = 0; y < h; ++y) {
+        rows[static_cast<size_t>(y)] = raw.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4;
+    }
+    png_read_image(png, rows.data());
+
+    return true;
+}
+
+bool write_pixels(FILE* fp, png_structp png, png_infop info, PngError& error,
+                  int width, int height, const uint8_t* rgba_pixels, bool flip_y) {
+    if (setjmp(error.recovery)) return false;
+    png_init_io(png, fp);
+    png_set_IHDR(png, info, static_cast<png_uint_32>(width), static_cast<png_uint_32>(height),
+                 8, PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
+                 PNG_FILTER_TYPE_DEFAULT);
+    png_write_info(png, info);
+
+    for (int y = 0; y < height; ++y) {
+        const int sy = flip_y ? height - 1 - y : y;
+        png_write_row(png, rgba_pixels + static_cast<size_t>(sy) * width * 4);
+    }
+    png_write_end(png, nullptr);
+    return true;
+}
+
 }  // namespace
 
 // Decodes both PNG and JPEG images transparently (keeping existing function name for zero churn).
@@ -134,59 +204,17 @@ bool load_png_rgba(const std::string& path, ImageRGBA& out) {
         return false;
     }
 
+    PngError error{};
     png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
-    if (!png) {
-        std::fclose(fp);
-        return false;
-    }
-    png_infop info = png_create_info_struct(png);
-    if (!info) {
-        png_destroy_read_struct(&png, nullptr, nullptr);
-        std::fclose(fp);
-        return false;
-    }
-    if (setjmp(png_jmpbuf(png))) {
-        png_destroy_read_struct(&png, &info, nullptr);
-        std::fclose(fp);
-        return false;
-    }
-
-    png_init_io(png, fp);
-    png_set_sig_bytes(png, 8);
-    png_read_info(png, info);
-
-    int w = static_cast<int>(png_get_image_width(png, info));
-    int h = static_cast<int>(png_get_image_height(png, info));
-    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
-        png_destroy_read_struct(&png, &info, nullptr);
-        std::fclose(fp);
-        return false;
-    }
-    png_byte color_type = png_get_color_type(png, info);
-    png_byte bit_depth = png_get_bit_depth(png, info);
-
-    if (bit_depth == 16) png_set_strip_16(png);
-    if (color_type == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
-    if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8) png_set_expand_gray_1_2_4_to_8(png);
-    if (png_get_valid(png, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(png);
-    if (color_type == PNG_COLOR_TYPE_RGB || color_type == PNG_COLOR_TYPE_GRAY ||
-        color_type == PNG_COLOR_TYPE_PALETTE) {
-        png_set_filler(png, 0xFF, PNG_FILLER_AFTER);
-    }
-    if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA) {
-        png_set_gray_to_rgb(png);
-    }
-    png_read_update_info(png, info);
-
-    std::vector<uint8_t> raw(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
-    std::vector<png_bytep> rows(static_cast<size_t>(h));
-    for (int y = 0; y < h; ++y) {
-        rows[static_cast<size_t>(y)] = raw.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4;
-    }
-    png_read_image(png, rows.data());
-
-    png_destroy_read_struct(&png, &info, nullptr);
+    png_infop info = png ? png_create_info_struct(png) : nullptr;
+    int w = 0, h = 0;
+    std::vector<uint8_t> raw;
+    std::vector<png_bytep> rows;
+    if (info) png_set_error_fn(png, &error, on_png_error, nullptr);
+    const bool ok = info && read_pixels(fp, png, info, error, w, h, raw, rows);
+    if (png) png_destroy_read_struct(&png, &info, nullptr);
     std::fclose(fp);
+    if (!ok) return false;
 
     // Downsample oversized textures (>960px) so huge scraped banners/covers never exhaust PS Vita CDRAM
     downsample_if_oversized(raw, w, h, 960);
@@ -202,40 +230,13 @@ bool save_png_rgba(const std::string& path, int width, int height, const uint8_t
     FILE* fp = std::fopen(path.c_str(), "wb");
     if (!fp) return false;
 
+    PngError error{};
     png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
-    if (!png) {
-        std::fclose(fp);
-        return false;
-    }
-    png_infop info = png_create_info_struct(png);
-    if (!info) {
-        png_destroy_write_struct(&png, nullptr);
-        std::fclose(fp);
-        return false;
-    }
-    if (setjmp(png_jmpbuf(png))) {
-        png_destroy_write_struct(&png, &info);
-        std::fclose(fp);
-        return false;
-    }
-
-    png_init_io(png, fp);
-    png_set_IHDR(png, info, static_cast<png_uint_32>(width), static_cast<png_uint_32>(height),
-                 8, PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
-                 PNG_FILTER_TYPE_DEFAULT);
-    png_write_info(png, info);
-
-    std::vector<png_const_bytep> rows(static_cast<size_t>(height));
-    for (int y = 0; y < height; ++y) {
-        int sy = flip_y ? (height - 1 - y) : y;
-        rows[static_cast<size_t>(y)] = rgba_pixels + static_cast<size_t>(sy) * static_cast<size_t>(width) * 4;
-    }
-    png_write_image(png, const_cast<png_bytepp>(rows.data()));
-    png_write_end(png, nullptr);
-
-    png_destroy_write_struct(&png, &info);
-    std::fclose(fp);
-    return true;
+    png_infop info = png ? png_create_info_struct(png) : nullptr;
+    if (info) png_set_error_fn(png, &error, on_png_error, nullptr);
+    const bool ok = info && write_pixels(fp, png, info, error, width, height, rgba_pixels, flip_y);
+    if (png) png_destroy_write_struct(&png, &info);
+    return std::fclose(fp) == 0 && ok;
 }
 
 }  // namespace cocoon

@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 # Single source of truth for application display name and Vita identity
 set(APP_DISPLAY_NAME "Cocoon" CACHE STRING "User-facing launcher display name")
 set(APP_TITLE_ID     "COCOON001" CACHE STRING "PS Vita 9-character Title ID")
-set(APP_VERSION      "00.51" CACHE STRING "PS Vita SFO version (MM.mm)")
+set(APP_VERSION      "00.52" CACHE STRING "PS Vita SFO version (MM.mm)")
 option(COCOON_DEFAULT_MOCK_MODE "Start in Mock Mode by default (useful for Vita3K daily testing)" OFF)
 
 project(cocoon-vita LANGUAGES CXX)
