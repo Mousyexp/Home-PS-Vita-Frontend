@@ -24,14 +24,15 @@ enum class ScrapeSourceMode {
 
 inline const char* scrape_source_name(ScrapeSourceMode m) {
     switch (m) {
-        case ScrapeSourceMode::IgdbAndLaunchBox: return "IGDB + LaunchBox DB";
+        case ScrapeSourceMode::IgdbAndLaunchBox: return "iiDB + Steam / IGDB / LaunchBox";
         case ScrapeSourceMode::IgdbOnly:         return "IGDB Only (Instant)";
         case ScrapeSourceMode::LaunchBoxOnly:    return "LaunchBox Games DB";
     }
-    return "IGDB + LaunchBox DB";
+    return "iiDB + Steam / IGDB / LaunchBox";
 }
 
 struct ScrapedMetadata {
+    std::string box, frames, gallery, sound;
     std::string game_id;
     std::string title;
     std::string summary;
@@ -42,6 +43,7 @@ struct ScrapedMetadata {
     std::string hero_path;
     std::string logo_path;
     std::string screenshot_path;
+    std::string genre;
     std::string source;  // "IGDB", "LaunchBox", "IGDB+LaunchBox"
 };
 
@@ -72,6 +74,7 @@ struct LaunchBoxEntry {
     std::string banner_file;
     std::string clear_logo_file;
     std::string screenshot_file;
+    std::string genre;
 };
 
 struct LaunchBoxIndex {

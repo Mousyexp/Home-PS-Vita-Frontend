@@ -338,7 +338,16 @@ void Gl3Renderer::draw_rect_outline(Rect r, Color c, float thickness, float corn
     draw_quad_internal(v, white_tex_, 4, r, corner_radius, {t, 0.0f, 0.0f, 0.0f});
 }
 
+float Gl3Renderer::aspect(TextureId id) const {
+    auto it = textures_.find(id);
+    return it == textures_.end() ? 1.f : float(it->second.w) / it->second.h;
+}
+
 void Gl3Renderer::draw_textured_rect(Rect r, TextureId tex, Color tint, float corner_radius) {
+    draw_crop(r,tex,tint,corner_radius,{0,0,1,1});
+}
+
+void Gl3Renderer::draw_crop(Rect r,TextureId tex,Color tint,float corner_radius,Rect uv) {
     auto it = textures_.find(tex);
     if (it == textures_.end()) {
         draw_rect(r, tint, corner_radius);
@@ -353,6 +362,7 @@ void Gl3Renderer::draw_textured_rect(Rect r, TextureId tex, Color tint, float co
         {x1, y1, 1, 1, tint.r, tint.g, tint.b, tint.a},
         {x0, y1, 0, 1, tint.r, tint.g, tint.b, tint.a},
     };
+    for(auto& pt:v) { pt.u=uv.x+pt.u*uv.w; pt.v=uv.y+pt.v*uv.h; }
     draw_quad_internal(v, it->second.gl_id, 1, r, corner_radius, {0, 0, 0, 0});
 }
 

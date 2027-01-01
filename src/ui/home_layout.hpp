@@ -6,7 +6,7 @@
 
 namespace cocoon {
 
-enum class Shortcut { Widgets, Apps, Games, Trophies, Friends, Search, Silk, Log, Picnic, Settings };
+enum class Shortcut { Widgets, Apps, Games, Trophies, Notifications, Search, Silk, Log, Picnic, Settings };
 
 struct DockItem {
     Shortcut action;
@@ -19,12 +19,11 @@ struct DockItem {
 
 inline constexpr DockItem kApps{Shortcut::Apps, "Apps", "iisu_apps", "iisu_apps_sel", "apps", 0xF84D53};
 inline constexpr DockItem kSearch{Shortcut::Search, "Search", "iisu_search", "iisu_search_sel", "search", 0x4A98FF};
-inline constexpr std::array<DockItem, 6> kIisuDock{{
-    {Shortcut::Widgets, "Home", "iisu_home", "iisu_home_sel", "home", 0x9861FF},
+inline constexpr std::array<DockItem, 5> kIisuDock{{
+    {Shortcut::Widgets, "Home", "home_mark", "home_mark", "home", 0x9861FF},
     kApps,
     {Shortcut::Games, "Games", "iisu_rom", "iisu_rom_sel", "gamepad", 0x11B6EA},
     {Shortcut::Trophies, "Trophies", "iisu_retro", "iisu_retro_sel", "trophy", 0xFFAD2C},
-    {Shortcut::Friends, "Friends", "iisu_friends", "iisu_friends_sel", "share", 0x28D395},
     kSearch,
 }};
 inline constexpr std::array<DockItem, 6> kPodDock{{
@@ -35,11 +34,12 @@ inline constexpr std::array<DockItem, 6> kPodDock{{
     {Shortcut::Settings, "Settings", "pod_settings", nullptr, "settings", 0x22C993},
 }};
 
-inline const auto& dock_items(bool iisu) { return iisu ? kIisuDock : kPodDock; }
-inline Rect dock_rect(bool top) { return {294, top ? 10.f : 482.f, 372, 52}; }
-inline int dock_hit(Rect r, Vec2 p) {
+inline const DockItem* dock_items(bool iisu) { return iisu ? kIisuDock.data() : kPodDock.data(); }
+inline int dock_count(bool iisu) { return iisu?5:6; }
+inline Rect dock_rect(bool top) { return {280, top ? 1.f : 468.f, 400, 72}; }
+inline int dock_hit(Rect r, Vec2 p, bool iisu=true) {
     if (!r.contains(p.x, p.y) || r.w <= 0) return -1;
-    return std::clamp(static_cast<int>((p.x - r.x) * kIisuDock.size() / r.w), 0, 5);
+    return std::clamp(static_cast<int>((p.x - r.x) * dock_count(iisu) / r.w), 0, dock_count(iisu)-1);
 }
 
 inline const char* battery_art(int percent, bool charging) {
@@ -59,11 +59,61 @@ inline bool widget_hidden(const LauncherSettings& settings, Widget kind) {
     return (settings.hidden_widgets & (1u << static_cast<unsigned>(kind))) != 0;
 }
 inline Rect widget_rect(int slot) {
-    return {34.f + 302.f * (slot % 3), 137.f + 174.f * (slot / 3), 288, 158};
+    return {27.f + 153.f * slot, 342, 141, 132};
 }
 inline Rect pinned_rect(bool top, int slot) {
     return {598.f + 176.f * slot, top ? 82.f : 70.f, 166, 104};
 }
+
+// Every widget occupies cells in the same 8-by-3 grid as the system tiles.
+struct HomeGrid {
+    std::array<int,24> cells{}; // -1 free, -2-index widget, nonnegative library index
+    std::array<Rect,kWidgetCount> boxes{};
+    int capacity=24;
+    static Rect cell(int n,float y) { return {25.f+n%8*115,y+78+n/8*130,105,105}; }
+    explicit HomeGrid(const LauncherSettings& s,float y=0) {
+        cells.fill(-1);
+        unsigned enabled=s.pinned_widgets;
+        // A fresh profile starts with just two cards. Removing a card leaves
+        // space for an icon instead of silently enabling the next widget.
+        if (!enabled) enabled=3;
+        int left=0;
+        for(auto kind:s.widgets)if((enabled&(1u<<int(kind))) && !widget_hidden(s,kind))++left;
+        // User positions have priority over automatic placement.
+        for(int pass=0;pass<2;pass++) for(int i=0;i<kWidgetCount;i++) {
+            Widget k=s.widgets[i];
+            int id=int(k), pos=s.widget_cells[id]-1;
+            if (!(enabled&(1u<<id)) || widget_hidden(s,k) || (pos<0)!=(pass==1)) continue;
+            bool image=k==Widget::Image || k==Widget::Gallery;
+            int size=k==Widget::Gallery?s.gallery_size:s.image_size;
+            int cols=image?(size==1?1:2):(k==Widget::Continue || k==Widget::Return || k==Widget::Favorites?2:1);
+            int rows=image && size==2?2:1;
+            --left;
+            if(capacity-cols*rows<=left)cols=rows=1;
+            if(pos<0) pos=i==0?2:i==1?12:(i*5)%24;
+            for(int attempt=0;attempt<48;attempt++) {
+                if(attempt==24) rows=cols=1;
+                int a=(pos+attempt)%24;
+                if(a%8+cols>8 || a/8+rows>3) continue;
+                bool free=true;
+                for(int r=0;r<rows;r++) for(int x=0;x<cols;x++) free &= cells[a+r*8+x]==-1;
+                if(!free) continue;
+                for(int r=0;r<rows;r++) for(int x=0;x<cols;x++) cells[a+r*8+x]=-2-i;
+                boxes[i]=cell(a,y);
+                boxes[i].w+=(cols-1)*115;
+                boxes[i].h+=(rows-1)*130;
+                capacity-=cols*rows;
+                break;
+            }
+        }
+        int index=0;
+        for(auto& slot:cells) if(slot==-1) slot=index++;
+    }
+    int position(int index) const {
+        for(int i=0;i<24;i++) if(cells[i]==index%capacity) return i;
+        return 0;
+    }
+};
 
 enum class Shelf { Apps, Games, Trophies, Favorites };
 inline bool on_shelf(const GameItem& game, Shelf shelf) {

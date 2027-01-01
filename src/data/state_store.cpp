@@ -74,11 +74,21 @@ bool save_settings_and_state(const std::string& dir_path,
     ofs << "grid_rows=" << s.grid_rows << "\n";
     ofs << "page_mode=" << (s.page_mode ? 1 : 0) << "\n";
     ofs << "iisu_dock=" << s.iisu_dock << "\n";
+    ofs << "gallery_image=" << escape_val(s.gallery_image) << "\n"
+        << "gallery_anchor=" << s.gallery_anchor << "\n"
+        << "gallery_size=" << s.gallery_size << "\n"
+        << "gallery_fill=" << s.gallery_fill << "\n";
+    ofs << "widget_image=" << escape_val(s.widget_image) << "\n"
+        << "image_anchor=" << s.image_anchor << "\n"
+        << "image_size=" << s.image_size << "\n"
+        << "image_fill=" << s.image_fill << "\n";
+    ofs << "pinned_widgets=" << s.pinned_widgets << "\n";
+    for (int i=0;i<kWidgetCount;i++) ofs<<"cell_"<<i<<"="<<s.widget_cells[i]<<"\n";
     ofs << "hidden_widgets=" << s.hidden_widgets << "\n";
     for (int i = 0; i < kWidgetCount; ++i)
         ofs << "widget_" << i << "=" << static_cast<int>(s.widgets[i]) << "\n";
     ofs << "dock_on_top=" << (s.dock_on_top ? 1 : 0) << "\n";
-    ofs << "show_info_before_launch=" << (s.show_info_before_launch ? 1 : 0) << "\n";
+    ofs << "animated_covers=" << (s.animated_covers ? 1 : 0) << "\n";
     ofs << "corner_hints=" << (s.corner_hints ? 1 : 0) << "\n";
     ofs << "mock_mode=" << (s.mock_mode ? 1 : 0) << "\n";
     ofs << "sound_enabled=" << (s.sound_enabled ? 1 : 0) << "\n";
@@ -127,18 +137,36 @@ bool load_settings_and_state(const std::string& dir_path,
     s.page_mode = parse_bool(kv, "page_mode", true);
     s.iisu_dock = parse_bool(kv, "iisu_dock", true);
     constexpr int mask = (1 << kWidgetCount) - 1;
+    s.pinned_widgets=parse_int(kv,"pinned_widgets",0)&mask;
+    for (int i=0;i<kWidgetCount;i++)
+        s.widget_cells[i]=std::clamp(parse_int(kv,("cell_"+std::to_string(i)).c_str(),0),0,24);
     s.hidden_widgets = std::clamp(parse_int(kv, "hidden_widgets", 0), 0, mask);
+    s.gallery_image=parse_str(kv,"gallery_image","");
+    s.gallery_anchor=std::clamp(parse_int(kv,"gallery_anchor",4),0,8);
+    s.gallery_size=std::clamp(parse_int(kv,"gallery_size",0),0,2);
+    s.gallery_fill=parse_bool(kv,"gallery_fill",true);
+    s.widget_image=parse_str(kv,"widget_image","");
+    s.image_anchor=std::clamp(parse_int(kv,"image_anchor",4),0,8);
+    s.image_size=std::clamp(parse_int(kv,"image_size",0),0,2);
+    s.image_fill=parse_bool(kv,"image_fill",true);
     WidgetOrder order{};
     int seen = 0;
     for (int i = 0; i < kWidgetCount; ++i) {
-        int kind = parse_int(kv, ("widget_" + std::to_string(i)).c_str(), -1);
+        int kind = parse_int(kv, ("widget_" + std::to_string(i)).c_str(), i>=6?i:-1);
         if (kind < 0 || kind >= kWidgetCount || (seen & (1 << kind))) break;
         order[i] = static_cast<Widget>(kind);
         seen |= 1 << kind;
     }
     s.widgets = seen == mask ? order : LauncherSettings{}.widgets;
+    if (!kv.count("pinned_widgets")) {
+        int count=0;
+        for(auto kind:s.widgets) {
+            unsigned bit=1u<<unsigned(kind);
+            if (!(s.hidden_widgets&bit)) { s.pinned_widgets|=bit; if(++count==2) break; }
+        }
+    }
     s.dock_on_top = parse_bool(kv, "dock_on_top", false);
-    s.show_info_before_launch = parse_bool(kv, "show_info_before_launch", true);
+    s.animated_covers = parse_bool(kv, "animated_covers", true);
     s.corner_hints = parse_bool(kv, "corner_hints", true);
     s.mock_mode = parse_bool(kv, "mock_mode", s.mock_mode);
     s.sound_enabled = parse_bool(kv, "sound_enabled", true);

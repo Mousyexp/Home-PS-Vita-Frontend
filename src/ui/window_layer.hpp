@@ -36,7 +36,7 @@ struct Spring1D {
 inline float window_ease(float t) {
     t = std::clamp(t, 0.f, 1.f);
     float u = 1.f - t;
-    return 1.f - u*u*u*(1.f + 3.f*t);
+    return 1.f - u*u*u*u*(1.f + 4.f*t + 2.f*t*t);
 }
 
 // Modulate only the window being drawn. No framebuffer copy or extra GXM
@@ -46,12 +46,14 @@ class WindowLayer {
     float opacity_ = 1;
     Color fade(Color color) const { color.a *= opacity_; return color; }
 public:
+    IRenderer& output() { return out_; }
     explicit WindowLayer(IRenderer& out) : out_(out) {}
     void opacity(float value) { opacity_ = std::clamp(value, 0.f, 1.f); }
     void begin_frame(Color c) { out_.begin_frame(c); }
     void end_frame() { out_.end_frame(); }
     TextureId create_texture_rgba(int w, int h, const uint8_t* data) { return out_.create_texture_rgba(w,h,data); }
     TextureId load_texture_png(const std::string& path) { return out_.load_texture_png(path); }
+    float aspect(TextureId id) const { return out_.aspect(id); }
     void destroy_texture(TextureId id) { out_.destroy_texture(id); }
     bool supports_gpu_blur() const { return out_.supports_gpu_blur(); }
     bool begin_blur_capture() { return out_.begin_blur_capture(); }
@@ -62,6 +64,9 @@ public:
     }
     void draw_rect_outline(Rect r, Color color, float thickness, float rad=0) {
         out_.draw_rect_outline(r,fade(color),thickness,rad);
+    }
+    void draw_crop(Rect box,TextureId tex,float radius,Rect uv) {
+        if (tex) out_.draw_crop(box,tex,fade({1,1,1,1}),radius,uv);
     }
     void draw_textured_rect(Rect r, TextureId id, Color tint={1,1,1,1}, float rad=0) {
         if (id) out_.draw_textured_rect(r,id,fade(tint),rad);

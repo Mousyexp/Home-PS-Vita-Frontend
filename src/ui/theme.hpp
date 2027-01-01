@@ -36,7 +36,7 @@ struct AccentPreset {
 };
 
 inline constexpr std::array<AccentPreset, 6> kAccentPresets = {{
-    {"Cocoon Mint", Color::from_hex(0x22C993), Color::from_hex(0x4EE6B0)},
+    {"Mint", Color::from_hex(0x22C993), Color::from_hex(0x4EE6B0)},
     {"Coral Glow",  Color::from_hex(0xFF6B7B), Color::from_hex(0xFF9AA5)},
     {"Breeze Blue", Color::from_hex(0x4A8FF5), Color::from_hex(0x7EC4FF)},
     {"Orchid",      Color::from_hex(0x9C6CFF), Color::from_hex(0xD29EFF)},

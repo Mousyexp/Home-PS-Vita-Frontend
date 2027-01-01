@@ -28,6 +28,7 @@ public:
     void begin_frame(Color clear_color) override;
     void end_frame() override;
 
+    TextureId create_coverage(int w,int h,const uint8_t* mask) override;
     TextureId create_texture_rgba(int width, int height, const uint8_t* rgba_pixels) override;
     TextureId load_texture_png(const std::string& path) override;
     void destroy_texture(TextureId id) override;
@@ -39,6 +40,8 @@ public:
     void draw_rect(Rect r, Color color, float corner_radius = 0.0f) override;
     void draw_gradient_rect(Rect r, Color top, Color bottom, float corner_radius = 0.0f) override;
     void draw_rect_outline(Rect r, Color color, float thickness, float corner_radius = 0.0f) override;
+    float aspect(TextureId) const override;
+    void draw_crop(Rect,TextureId,Color,float,Rect) override;
     void draw_textured_rect(Rect r, TextureId tex, Color tint = {1, 1, 1, 1}, float corner_radius = 0.0f) override;
     void draw_glass_panel(Rect r, Color tint, Color rim_color, float corner_radius,
                           SurfaceMaterial material) override;

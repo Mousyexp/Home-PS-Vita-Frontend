@@ -20,6 +20,9 @@ const char* launch_backend_display_name(LaunchBackend backend) {
         case LaunchBackend::Flycast:           return "Flycast";
         case LaunchBackend::DSVita:            return "DSVita";
         case LaunchBackend::Fake08:            return "FAKE-08";
+        case LaunchBackend::EmbeddedConsole: return "Home Retro";
+        case LaunchBackend::EmbeddedGb: return "Home Gambatte";
+        case LaunchBackend::EmbeddedGba: return "Home gpSP";
         case LaunchBackend::Azahar:            return "Azahar (3DS)";
     }
     return "Default";
@@ -47,21 +50,33 @@ std::vector<PlayerChoice> available_players_for_platform(PlatformKind platform) 
                 {"Emu4Vita++ (gpsp)", LaunchBackend::Emu4VitaPlus, "gpsp"},
                 {"Emu4Vita++ (mGBA)", LaunchBackend::Emu4VitaPlus, "mgba"},
                 {"RetroArch (mGBA)", LaunchBackend::RetroArch, "mgba_libretro"},
+#ifdef HOME_GBA
+                {"Home gpSP (built-in .gba)", LaunchBackend::EmbeddedGba, ""},
+#endif
             };
         case PlatformKind::GbGbc:
             return {
+#ifdef HOME_GB
+                {"Home Gambatte (.gb / .gbc)",LaunchBackend::EmbeddedGb,""},
+#endif
                 {"RetroArch (gambatte)", LaunchBackend::RetroArch, "gambatte_libretro"},
                 {"Emu4Vita++ (gambatte)", LaunchBackend::Emu4VitaPlus, "gambatte"},
                 {"Emu4Vita++ (mGBA)", LaunchBackend::Emu4VitaPlus, "mgba"},
             };
         case PlatformKind::Snes:
             return {
+#ifdef HOME_CONSOLES
+                {"Home Snes9x 2005",LaunchBackend::EmbeddedConsole,""},
+#endif
                 {"RetroArch (snes9x2005)", LaunchBackend::RetroArch, "snes9x2005_libretro"},
                 {"Emu4Vita++ (Chimera SNES)", LaunchBackend::Emu4VitaPlus, "chimerasnes"},
                 {"Emu4Vita++ (Supafaust)", LaunchBackend::Emu4VitaPlus, "mednafen_supafaust"},
             };
         case PlatformKind::Nes:
             return {
+#ifdef HOME_CONSOLES
+                {"Home FCEUmm",LaunchBackend::EmbeddedConsole,""},
+#endif
                 {"RetroArch (fceumm)", LaunchBackend::RetroArch, "fceumm_libretro"},
                 {"Emu4Vita++ (fceumm)", LaunchBackend::Emu4VitaPlus, "fceumm"},
                 {"Emu4Vita++ (Nestopia)", LaunchBackend::Emu4VitaPlus, "nestopia"},
@@ -74,6 +89,9 @@ std::vector<PlayerChoice> available_players_for_platform(PlatformKind platform) 
             };
         case PlatformKind::Genesis:
             return {
+#ifdef HOME_CONSOLES
+                {"Home Genesis Plus GX",LaunchBackend::EmbeddedConsole,""},
+#endif
                 {"RetroArch (Genesis Plus GX)", LaunchBackend::RetroArch, "genesis_plus_gx_libretro"},
                 {"Emu4Vita++ (Genesis Plus GX)", LaunchBackend::Emu4VitaPlus, "genesis_plus_gx"},
                 {"Emu4Vita++ (Genesis Plus GX Wide)", LaunchBackend::Emu4VitaPlus, "genesis_plus_gx_wide"},
@@ -134,7 +152,7 @@ PlayerOverrideMap load_player_overrides(const std::string& data_root) {
                                                      : line.substr(p2 + 1, p3 - p2 - 1);
         try {
             int bi = std::stoi(bstr);
-            if (bi >= 0 && bi <= 10 && !gid.empty()) {
+            if (bi >= 0 && bi <= 13 && !gid.empty()) {
                 PlayerOverride ov;
                 ov.backend = static_cast<LaunchBackend>(bi);
                 ov.core_name = core;
@@ -189,6 +207,9 @@ void apply_player_overrides(LibraryData& lib, const PlayerOverrideMap& overrides
         g.adrenaline_cpu = it->second.adrenaline_cpu;
         g.adrenaline_high_mem = it->second.adrenaline_high_mem;
         switch (g.backend) {
+            case LaunchBackend::EmbeddedConsole:
+            case LaunchBackend::EmbeddedGb:
+            case LaunchBackend::EmbeddedGba: g.title_id.clear(); break;
             case LaunchBackend::RetroArch:         g.title_id = "RETROVITA"; break;
             case LaunchBackend::Emu4VitaPlus:      g.title_id = "EMU4VPLUS"; break;
             case LaunchBackend::AdrenalineAutorun: g.title_id = "PSPEMUCFW"; break;

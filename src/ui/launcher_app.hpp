@@ -1,6 +1,8 @@
 #pragma once
 
 #include <string>
+#include <thread>
+#include <atomic>
 #include <unordered_map>
 #include <vector>
 
@@ -20,6 +22,7 @@
 #include "theme/theme_loader.hpp"
 #include "ui/theme.hpp"
 #include "ui/home_layout.hpp"
+#include "ui/categories.hpp"
 #include "ui/window_layer.hpp"
 
 #include <array>
@@ -82,6 +85,7 @@ private:
     std::vector<GameItem>& current_items_mut();
     const GameItem* selected_item() const;
 
+    void draw_keys(float x,float y,std::string text,float size,Color ink,TextAlign align=TextAlign::Left,bool bold=false);
     void preload_core_assets();
     void render_splash_frame(const std::string& status_msg, float progress = 0.5f, float anim_t = 0.0f);
     void render_animated_splash_overlay(float t_sec, float progress, const std::string& status_msg, float reveal_alpha);
@@ -94,12 +98,13 @@ private:
     void ensure_picnic_shots_loaded();
     void preload_initial_art();
 
-    void evict_art_cache_if_needed();
+    bool reserve_art(size_t bytes);
     TextureId load_texture_offscreen(const std::string& path);
     void process_pending_textures(int max_per_frame);
     TextureId get_texture(const std::string& path, float* out_fade_alpha = nullptr);
     TextureId get_icon(const std::string& name);
     TextureId get_ui_texture(const std::string& name);
+    TextureId system_art(const GameItem& item);
     TextureId get_folder_texture(const GameItem& item);
 
     void update_animations(float dt_sec);
@@ -109,6 +114,45 @@ private:
     void refresh_selected_trophies();
     void merge_custom_folders_into_library();
 
+    Categories categories_;
+    struct GenreSetup {
+        bool open=false;
+        int step=-1, cursor=0;
+        std::set<int> selected;
+        Categories::Groups groups;
+        std::vector<int> games;
+        std::vector<int> order;
+    } setup_;
+    void begin_genres();
+    void genre_input(const InputState&);
+    void genre_screen(const ThemePalette&);
+    bool category_open_=false;
+    Spring1D welcome_row_{},card_slide_{},setup_focus_{};
+    float fps_elapsed_=0;
+    int fps_frames_=0,fps_=0;
+    std::vector<int> sort_cards_;
+    size_t sort_index_=0;
+    float swipe_x_=0;
+    int widget_focus_=-1, last_power_=-1,last_wifi_=-1,last_charge_=-1;
+    float telemetry_check_=0,weather_next_=0;
+    std::string weather_city_,weather_value_="Set city",weather_result_;
+    std::thread weather_worker_;
+    std::atomic<bool> weather_ready_{false};
+    void fetch_weather();
+    TextureId border_art(const GameItem&);
+    int welcome_=-1, qr_side_=0;
+    bool welcome_category_=true, welcome_normal_=false, welcome_builtin_=true;
+    bool key_ready_=false, welcome_genres_=false;
+    TextureId qr_=kInvalidTexture;
+    std::string pair_message_;
+    void welcome_start();
+    void welcome_input(const InputState&);
+    void welcome_render(const ThemePalette&);
+    void stop_phone();
+    void start_phone();
+    int category_cursor_=0;
+    void category_input(const InputState&);
+    void category_screen(const ThemePalette&);
     void rebuild_active_list();
     void restore_selection_from_state();
     void sync_state_from_selection();
@@ -218,6 +262,7 @@ private:
     std::vector<CustomThemeDef> custom_themes_;
     int active_custom_theme_idx_ = -1;
     std::vector<HomePreset> presets_;
+    void apply_players();
     PlayerOverrideMap player_overrides_;
     std::vector<FolderItem> custom_folders_;
     RomScanConfig rom_scan_cfg_{};
@@ -245,6 +290,11 @@ private:
     std::vector<GameItem> edit_undo_snapshot_;
 
     int game_info_tab_ = 0;
+    int media_cursor_=0, rating_=0;
+    std::vector<std::pair<std::string,std::string>> media_;
+    std::string review_, review_path_, details_id_;
+    void load_details(const GameItem&);
+    TextureId motion_cover(const GameItem&,TextureId);
     bool game_info_tabs_open_ = false;
     int menu_cursor_ = 0;
     int settings_cursor_ = 0;
@@ -257,7 +307,22 @@ private:
     AppOverlay detail_parent_ = AppOverlay::None;
     int log_cursor_ = 0;
     std::vector<int> most_played_;
-    int widget_cursor_ = 0;
+    int moving_widget_=-1;
+    int widget_cursor_ = 0, return_index_ = -1;
+    enum class WidgetView { List, Images, Position, Expanded, Notices };
+    WidgetView widget_view_ = WidgetView::List;
+    std::vector<std::string> image_choices_;
+    struct Notice { std::string text, id, icon; };
+    std::vector<Notice> notices_;
+    Rect alerts_hit_{};
+    int image_cursor_=0, draft_anchor_=4, draft_size_=0;
+    bool draft_fill_=true, unread_=false, editing_gallery_=false;
+    void edit_image();
+    void draw_photo(Rect,TextureId,int,bool);
+    void widget_modal(const ThemePalette&);
+    void notify_event(const std::string&, const std::string& id = {});
+    void app_toast(const std::string& id, const std::string& message);
+    void notice_icon(const Notice&, Rect);
     int recent_index_ = -1;
     int favorites_ = 0;
     int played_ = 0;
@@ -293,6 +358,16 @@ private:
     std::vector<TileHitBox> last_tile_rects_;
     Rect last_right_pill_rect_{};
     Vec2 touch_start_pos_{};
+    Spring1D strip_scroll_{}, strip_focus_x_{}, strip_focus_y_{}, drawer_motion_{}, search_motion_{};
+    bool strip_focus_ready_=false;
+    std::unordered_set<std::string> requested_art_;
+    bool strip_ready_ = false, dragging_ = false;
+    float hold_time_ = 0, scroll_origin_ = 0;
+    Vec2 drag_pos_{};
+    void save_tile_order();
+    void render_medium(const ThemePalette&);
+    void fitted_art(Rect, TextureId, float radius = 0, float alpha = 1);
+    void showcase(const GameItem&, Rect, const ThemePalette&);
     bool touch_tracking_ = false;
 
     // 60 FPS Spring & Transition Animation State
@@ -346,6 +421,7 @@ private:
     float press_bounce_ = 0.0f;
 
     // Animated Cocoon boot loading screen & home staggered reveal
+    bool first_scan_=false;
     bool boot_splash_active_ = false;
     float boot_splash_timer_ = 0.0f;
     std::string boot_splash_status_ = "Waking up Cocoon...";
@@ -368,6 +444,7 @@ private:
     std::string toast_msg_;
     float toast_timer_ = 0.0f;
 
+    int backdrop_state_=-1;
     int frame_count_ = 0;
     bool screenshot_taken_ = false;
     bool in_frame_ = false;
@@ -376,6 +453,7 @@ private:
         TextureId tex = kInvalidTexture;
         int last_used_frame = 0;
         float loaded_time = -10.0f;
+        size_t bytes = 0;
     };
     std::unordered_map<std::string, TextureId> ui_cache_;
     std::unordered_map<std::string, TextureId> icon_cache_;

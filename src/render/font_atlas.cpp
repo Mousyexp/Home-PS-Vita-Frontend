@@ -65,10 +65,13 @@ const FontAtlasPage* FontAtlasManager::get_page(IRenderer& renderer, int pixel_s
 
     const int atlas_w = (bucket > 40) ? 1024 : 512;
     const int atlas_h = 512;
-    // CRITICAL: Fill empty texels with (255, 255, 255, 0) instead of (0, 0, 0, 0) so GPU bilinear
-    // filtering NEVER blends glyph edges with black RGB (eliminates dark/noisy fringes on light UI!).
-    std::vector<uint8_t> rgba(static_cast<size_t>(atlas_w) * static_cast<size_t>(atlas_h) * 4, 255);
-    for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 0;
+    std::vector<uint8_t> mask(size_t(atlas_w)*atlas_h,0);
+    static const auto gamma=[]{
+        std::array<uint8_t,256> table{};
+        for(int i=0;i<256;++i)
+            table[i]=static_cast<uint8_t>(std::clamp(std::pow(i/255.f,.8f)*255.f+.5f,0.f,255.f));
+        return table;
+    }();
 
     FontAtlasPage page{};
     page.tex_w = atlas_w;
@@ -99,11 +102,7 @@ const FontAtlasPage* FontAtlasManager::get_page(IRenderer& renderer, int pixel_s
             for (int x = 0; x < gw; ++x) {
                 uint8_t raw_a = g->bitmap.buffer[y * g->bitmap.pitch + x];
                 if (raw_a == 0) continue;
-                // Gentle Skia-like gamma lift (0.80) so Nunito strokes look full, smooth, and crisp
-                float nf = static_cast<float>(raw_a) / 255.0f;
-                uint8_t a = static_cast<uint8_t>(std::clamp(std::pow(nf, 0.80f) * 255.0f + 0.5f, 0.0f, 255.0f));
-                size_t idx = (static_cast<size_t>(pen_y + y) * atlas_w + (pen_x + x)) * 4;
-                rgba[idx + 3] = a;
+                mask[size_t(pen_y+y)*atlas_w+pen_x+x]=gamma[raw_a];
             }
         }
 
@@ -122,7 +121,7 @@ const FontAtlasPage* FontAtlasManager::get_page(IRenderer& renderer, int pixel_s
         row_h = std::max(row_h, gh);
     }
 
-    page.tex = renderer.create_texture_rgba(atlas_w, atlas_h, rgba.data());
+    page.tex = renderer.create_coverage(atlas_w, atlas_h, mask.data());
     auto [inserted, _] = pages_.emplace(key, page);
     return &inserted->second;
 }

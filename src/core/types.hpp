@@ -118,6 +118,9 @@ enum class LaunchBackend {
     DSVita = 8,
     Fake08 = 9,
     Azahar = 10,
+    EmbeddedGba = 11,
+    EmbeddedGb = 12,
+    EmbeddedConsole = 13,
 };
 
 struct GameItem {
@@ -173,14 +176,25 @@ enum class ReturnPluginStatus {
 };
 
 // Values are persisted in state.ini. Only append new widget kinds.
-enum class Widget { Continue, Favorites, Playtime, Library, System, Gallery, Count };
+enum class Widget { Continue, Favorites, Playtime, Library, System, Gallery, Image, Return, Clock, Calendar, Achievements, Tasks, Music, Battery, Shuffle, Weather, Alerts, Count };
 inline constexpr int kWidgetCount = static_cast<int>(Widget::Count);
 using WidgetOrder = std::array<Widget, kWidgetCount>;
 
 struct LauncherSettings {
     bool iisu_dock = true;
     WidgetOrder widgets{Widget::Continue, Widget::Favorites, Widget::Playtime,
-                        Widget::Library, Widget::System, Widget::Gallery};
+                        Widget::Library, Widget::System, Widget::Gallery,
+                        Widget::Image, Widget::Return, Widget::Clock, Widget::Calendar,
+                        Widget::Achievements, Widget::Tasks, Widget::Music, Widget::Battery, Widget::Shuffle, Widget::Weather, Widget::Alerts};
+    std::string widget_image, gallery_image;
+    int gallery_anchor=4, gallery_size=0;
+    bool gallery_fill=true;
+    int image_anchor = 4;
+    int image_size = 0;
+    bool image_fill = true;
+    // Zero is automatic. Explicit positions use one-based cell numbers.
+    std::array<int,kWidgetCount> widget_cells{};
+    unsigned pinned_widgets = 0;
     unsigned hidden_widgets = 0; // by kind, independent of display order
     ThemeMode theme_mode = ThemeMode::Light;  // Cocoon flagship crisp light tactile look (Dark & OLED selectable)
     int accent_index = 0;
@@ -191,7 +205,7 @@ struct LauncherSettings {
     int grid_rows = 2;              // 1..5 rows (2 default on single-screen)
     bool page_mode = true;          // Page mode vs continuous scroll
     bool dock_on_top = false;
-    bool show_info_before_launch = true;  // Cocoon 3.12 single-screen default
+    bool animated_covers = true;
     bool corner_hints = true;
     bool mock_mode = false;
     bool sound_enabled = true;

@@ -121,6 +121,12 @@ HttpResponse vita_curl_request(
     }
 
     apply_common_vita_curl_opts(curl, url, timeout_ms);
+    if (url.find("https://iidb-api.iisu.network/")==0) {
+        curl_easy_setopt(curl, CURLOPT_CAINFO, "app0:assets/cacert.pem");
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    }
     if (std::strcmp(method, "POST") == 0) {
         curl_easy_setopt(curl, CURLOPT_POST, 1L);
         if (post_body) {
@@ -364,6 +370,12 @@ bool http_download_file(
     }
 
     apply_common_vita_curl_opts(curl, url, timeout_ms);
+    if (url.find("https://iidb-api.iisu.network/")==0) {
+        curl_easy_setopt(curl, CURLOPT_CAINFO, "app0:assets/cacert.pem");
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    }
     FileWriteCtx fctx{fp, 0, cancel_flag};
     ProgressCtx pctx{progress_out, cancel_flag};
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_file_write_cb);

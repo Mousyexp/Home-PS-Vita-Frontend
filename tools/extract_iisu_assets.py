@@ -22,6 +22,8 @@ ASSETS = ROOT / "assets"
 def convert_wav_48k_stereo(src: Path, dst: Path, gain_db: float = 0.0):
     dst.parent.mkdir(parents=True, exist_ok=True)
     af = f"volume={gain_db}dB" if abs(gain_db) > 0.01 else "anull"
+    if dst.stem in ("navigate", "iisu_open", "iisu_close", "iisu_key_click"):
+        af += ",lowpass=f=3400,afade=t=in:d=0.002,afade=t=out:st=0.075:d=0.085,atrim=duration=0.16"
     subprocess.run(
         [
             "ffmpeg", "-y", "-loglevel", "error",
@@ -57,44 +59,29 @@ def make_iisu_glossy_search_icons(search_vec_xml: Path, out_normal: Path, out_se
         cocoon_ex.rasterize_vector(search_vec_xml, vec_png, size=84, force_white=True)
         glyph = Image.open(vec_png).convert("RGBA")
 
-    def build_badge(top_rgb, bot_rgb, border_rgb, glyph_rgb):
-        sz = 128
-        img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-        # Outer 3D gradient squircle matching iiSU's home/apps/rom/retro/friends icons
-        grad = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-        gpx = grad.load()
-        for y in range(sz):
-            t = y / (sz - 1)
-            r = int(top_rgb[0] * (1 - t) + bot_rgb[0] * t)
-            g = int(top_rgb[1] * (1 - t) + bot_rgb[1] * t)
-            b = int(top_rgb[2] * (1 - t) + bot_rgb[2] * t)
-            for x in range(sz):
-                gpx[x, y] = (r, g, b, 255)
-        mask = Image.new("L", (sz, sz), 0)
-        ImageDraw.Draw(mask).rounded_rectangle((8, 8, sz - 9, sz - 9), radius=34, fill=255)
-        grad.putalpha(mask)
+    style_search(glyph,out_normal,out_sel)
 
-        # Soft bevel outline
-        rim = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-        ImageDraw.Draw(rim).rounded_rectangle((8, 8, sz - 9, sz - 9), radius=34, outline=border_rgb + (255,), width=7)
-        img = Image.alpha_composite(img, grad)
-        img = Image.alpha_composite(img, rim)
 
-        # Crisp white inner card face matching iiSU's white-core toolbar icon style
-        inner = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-        ImageDraw.Draw(inner).rounded_rectangle((17, 17, sz - 18, sz - 18), radius=24, fill=(255, 255, 255, 250))
-        img = Image.alpha_composite(img, inner)
-
-        # Tint iiSU's ripped search glyph cleanly
-        tinted = Image.new("RGBA", glyph.size, glyph_rgb + (255,))
-        tinted.putalpha(glyph.split()[3])
-        img.alpha_composite(tinted, ((sz - glyph.width) // 2, (sz - glyph.height) // 2))
-        return img
-
-    # Normal: iiSU sky-cyan glossy frame + cobalt search glass
-    build_badge((56, 206, 255), (26, 128, 245), (36, 165, 255), (32, 134, 242)).save(out_normal, "PNG", optimize=True)
-    # Selected: iiSU signature neon cyan->violet glow frame
-    build_badge((86, 234, 255), (154, 92, 255), (112, 176, 255), (114, 98, 245)).save(out_sel, "PNG", optimize=True)
+def style_search(glyph,out_normal,out_sel):
+    # The APK supplies a magnifier vector, without a separate toolbar render.
+    from PIL import ImageChops
+    mask=glyph.getchannel("A")
+    mask=mask.crop(mask.getbbox()).resize((92,92),Image.Resampling.LANCZOS)
+    face=Image.new("L",(128,128))
+    face.paste(mask,(18,13))
+    rim=face.copy()
+    for x in range(-9,10):
+        for y in range(-9,10):
+            if x*x+y*y<=81:
+                rim=ImageChops.lighter(rim,ImageChops.offset(face,x,y))
+    for target,top,bottom in [(out_normal,(85,231,173),(0,132,107)),(out_sel,(95,250,242),(9,127,201))]:
+        badge=Image.new("RGBA",(128,128))
+        badge.paste(tuple(v//2 for v in bottom)+(255,),(0,9,128,137),rim)
+        for y in range(128):
+            color=tuple(round(a+(b-a)*y/128) for a,b in zip(top,bottom))
+            badge.paste(color+(255,),(0,y,128,y+1),rim.crop((0,y,128,y+1)))
+        badge.paste((255,255,255,255),(0,0,128,128),face)
+        badge.save(target)
 
 
 def extract_window_art(apk_dir: Path, res: dict, ui_dir: Path):
@@ -173,6 +160,9 @@ def main():
             save_png(apk_dir / paths[-1], ui_dir / f"iisu_{key}.png", fit_box=80)
 
     # 2. Rip iiSU button & shoulder glyphs (for bigger, cleaner corner pills!)
+    for i, key in enumerate(("usericon","friends_icon","friends_icon_2","friends_icon_3","friends_icon_4")):
+        if key in res["drawable"]:
+            save_png(apk_dir / res["drawable"][key][-1], ui_dir / f"iisu_face{i}.png", fit_box=96)
     glyph_map = {
         "iisu_lb.png":      "lb_button",
         "iisu_rb.png":      "rb_button",
@@ -202,7 +192,7 @@ def main():
 
     # 4. Rip iiSU Tile-Switching SFX (Navigation.wav -> navigate.wav) + All Apps & Keyboard SFX!
     iisu_sfx = {
-        "navigate.wav":       ("Navigation.wav",          2.0),
+        "navigate.wav":       ("Navigation.wav",         -3.0),
         "iisu_open_apps.wav": ("Enter ConsolesApps.wav",  0.0),
         "iisu_exit_apps.wav": ("Exit ConsolesApps.wav",   0.0),
         "iisu_key_click.wav": ("Key Click.wav",           1.0),

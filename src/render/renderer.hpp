@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 #include <string>
 #include <string_view>
 
@@ -26,6 +27,14 @@ public:
 
     // Texture lifecycle (Vita backend defers frees by 4 frames for Vita3K safety).
     virtual TextureId create_texture_rgba(int width, int height, const uint8_t* rgba_pixels) = 0;
+    // Coverage masks sample as white RGB with the supplied alpha.
+    virtual TextureId create_coverage(int w,int h,const uint8_t* mask) {
+        if(w<=0 || h<=0 || !mask)return kInvalidTexture;
+        const size_t count=size_t(w)*h;
+        std::vector<uint8_t> pixels(count*4,255);
+        for(size_t i=0;i<count;++i)pixels[i*4+3]=mask[i];
+        return create_texture_rgba(w,h,pixels.data());
+    }
     virtual TextureId load_texture_png(const std::string& path) = 0;
     virtual void destroy_texture(TextureId id) = 0;
 
@@ -40,6 +49,10 @@ public:
     virtual void draw_rect(Rect r, Color color, float corner_radius = 0.0f) = 0;
     virtual void draw_gradient_rect(Rect r, Color top, Color bottom, float corner_radius = 0.0f) = 0;
     virtual void draw_rect_outline(Rect r, Color color, float thickness, float corner_radius = 0.0f) = 0;
+    virtual float aspect(TextureId) const { return 1.f; }
+    virtual void draw_crop(Rect box,TextureId tex,Color tint,float radius,Rect) {
+        draw_textured_rect(box,tex,tint,radius);
+    }
     virtual void draw_textured_rect(Rect r, TextureId tex, Color tint = {1, 1, 1, 1}, float corner_radius = 0.0f) = 0;
 
     // Draws a Frosted Glass panel sampling the cached low-res blurred backdrop when material==Glass

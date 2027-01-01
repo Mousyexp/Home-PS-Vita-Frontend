@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -23,6 +24,8 @@ public:
     std::string data_root() const override;
     bool is_vita_hardware_build() const override { return true; }
 
+    int music_state() const override { return music_.load(); }
+    void toggle_music() override { music_.store(music_.load()==1?2:1); }
     void play_sfx(const std::string& sfx_name) override;
     void set_sound_enabled(bool enabled) override { sound_enabled_ = enabled; }
 
@@ -51,12 +54,15 @@ private:
         size_t pos = 0;
     };
 
+    SystemTelemetry cached_telemetry_{};
+    uint64_t telemetry_until_=0;
     bool enter_is_circle_ = false;
     bool sound_enabled_ = true;
     bool net_initialized_ = false;
     bool netctl_initialized_ = false;
     std::vector<uint8_t> net_mem_;
 
+    std::atomic<int> music_{0}; // stopped, playing, paused, missing/invalid
     int audio_port_ = -1;
     int audio_thread_ = -1;
     int audio_mutex_ = -1;

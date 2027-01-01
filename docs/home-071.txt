@@ -1,0 +1,15 @@
+﻿Home Vita 0.7.1 (COCOON001)
+
+Back up ux0:data/Home before installing over Home in VitaShell. The LiveArea gate uses the existing transparent Home logo.
+
+Settings > Welcome & phone setup
+Choose Category or System, Retro grouping, built-in players, theme and optional iiDB pairing. Swipe unclassified homebrew left for Apps, right for Games. The D-pad works too. Start skips the rest. Skipped items stay under Apps until classified. Reopen setup to resume. Choose genres and games with the icon grid, then press Start to advance. Category Home shows folders and explicit pins. Press Triangle in Games or Apps to toggle a pin. Cross launches and Square opens details.
+
+Widgets
+Use the D-pad to focus a widget and Cross to open it. Weather asks for a city and contacts wttr.in over HTTPS. A pinned card refreshes every 30 minutes while online. Alerts shows Home events, Wi-Fi, charging and low battery. Vita shell notification history is unavailable.
+
+Playtime and performance
+Built-in players count gameplay. A return plugin can report external sessions. Without logs, a return within four hours uses elapsed wall time and records an estimate notice. Suspension or time in other apps can inflate this. Longer absences are ignored. Diagnostics shows the recent frame rate. Verify physical performance and LiveArea on a Vita.
+
+Art
+Platform tiles use reduced copies of iiSU border artwork from the existing local iiSU asset pack. Built-in player frames adapt that same artwork around the viewport. No virtual controls. External emulators manage their own frames.

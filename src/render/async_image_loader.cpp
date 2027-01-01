@@ -30,7 +30,13 @@ bool AsyncImageLoader::start() {
         return false;
     }
     AsyncImageLoader* self = this;
-    sceKernelStartThread(thread_uid_, sizeof(self), &self);
+    if (sceKernelStartThread(thread_uid_, sizeof(self), &self)<0) {
+        running_=false;
+        sceKernelDeleteThread(thread_uid_);
+        thread_uid_=-1;
+        stop();
+        return false;
+    }
     return true;
 }
 
@@ -60,7 +66,7 @@ void AsyncImageLoader::stop() {
 void AsyncImageLoader::request(const std::string& path) {
     if (!running_ || path.empty() || mutex_uid_ < 0) return;
     if (sceKernelLockMutex(mutex_uid_, 1, nullptr) < 0) return;
-    if (in_flight_.count(path) == 0 && pending_.size() < 48) {
+    if (in_flight_.count(path) == 0 && in_flight_.size() < max_in_flight) {
         in_flight_.insert(path);
         pending_.push_back(path);
         sceKernelUnlockMutex(mutex_uid_, 1);
@@ -128,7 +134,12 @@ bool AsyncImageLoader::start() {
 }
 
 void AsyncImageLoader::stop() {
-    if (running_.exchange(false)) {
+    bool join;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        join=running_.exchange(false);
+    }
+    if (join) {
         cv_.notify_all();
         if (worker_.joinable()) worker_.join();
     }
@@ -142,7 +153,7 @@ void AsyncImageLoader::request(const std::string& path) {
     if (!running_.load() || path.empty()) return;
     {
         std::lock_guard<std::mutex> lk(mtx_);
-        if (in_flight_.count(path) > 0 || pending_.size() >= 64) return;
+        if (in_flight_.count(path) > 0 || in_flight_.size() >= max_in_flight) return;
         in_flight_.insert(path);
         pending_.push_back(path);
     }

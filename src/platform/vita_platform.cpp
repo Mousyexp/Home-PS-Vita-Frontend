@@ -1,8 +1,10 @@
 #include "platform/vita_platform.hpp"
+#include "gba/player.hpp"
 
 #include <psp2/appmgr.h>
 #include <psp2/apputil.h>
 #include <psp2/audioout.h>
+#include "platform/music_stream.hpp"
 #include <psp2/avconfig.h>
 #include <psp2/common_dialog.h>
 #include <psp2/ctrl.h>
@@ -113,6 +115,8 @@ void VitaPlatform::preload_all_sfx() {
         "iisu_open_apps", "iisu_exit_apps", "iisu_key_click", "iisu_menu_nav",
     };
     for (const char* name : kAllSfx) {
+        // play_sfx resolves aliases before lookup. Only store reachable clips.
+        if (ui_clip(name)!=name) continue;
         std::vector<int16_t> pcm;
         if (load_wav_pcm_48000_stereo(asset_root() + "/audio/sfx/" + name + ".wav", pcm)) {
             if (pcm.size() > 48000 * 2 * 2) pcm.resize(48000 * 2 * 2);
@@ -129,9 +133,32 @@ void VitaPlatform::audio_thread_loop() {
     std::array<int32_t, kChunkSamples> mix_buf{};
     std::array<int16_t, kChunkSamples> out_buf{};
 
+    MusicStream song;
+    const auto path=data_root()+"/music.wav";
     while (audio_running_) {
         mix_buf.fill(0);
         bool any_active = false;
+        #ifdef HOME_GBA
+        any_active=gba::mix(mix_buf.data(),kChunkSamples);
+#ifdef HOME_GB
+        any_active=gb::mix(mix_buf.data(),kChunkSamples)||any_active;
+        if(!gb::playing())
+#endif
+#ifdef HOME_CONSOLES
+        any_active=console::mix(mix_buf.data(),kChunkSamples)||any_active;
+        if(!console::playing())
+#endif
+        if(!gba::playing())
+#endif
+        if(music_.load()==1){
+            if(!song.ready() && !song.open(path.c_str()))music_.store(3);
+            else {
+                auto count=song.read(out_buf.data(),kChunkSamples);
+                for(size_t i=0;i<count;i++)mix_buf[i]=out_buf[i]/2;
+                any_active=count>0;
+                if(!song.ready())music_.store(0);
+            }
+        }
 
         if (audio_mutex_ >= 0 && sceKernelLockMutex(audio_mutex_, 1, nullptr) >= 0) {
             for (auto& v : active_voices_) {
@@ -327,6 +354,8 @@ void VitaPlatform::poll_input(InputState& out, float dt_sec) {
 }
 
 SystemTelemetry VitaPlatform::telemetry() {
+    const auto now=sceKernelGetProcessTimeWide();
+    if(telemetry_until_ && now<telemetry_until_)return cached_telemetry_;
     SystemTelemetry t;
     int pct = scePowerGetBatteryLifePercent();
     t.battery_percent = (pct >= 0 && pct <= 100) ? pct : 100;
@@ -346,6 +375,8 @@ SystemTelemetry VitaPlatform::telemetry() {
         std::snprintf(buf, sizeof(buf), "%02u:%02u", dt.hour, dt.minute);
         t.clock_text = buf;
     }
+    cached_telemetry_=t;
+    telemetry_until_=now+250000;
     return t;
 }
 
@@ -358,6 +389,7 @@ int VitaPlatform::get_system_volume() {
 }
 
 void VitaPlatform::set_system_volume(int vol_0_to_30) {
+    telemetry_until_=0;
     sceAVConfigSetSystemVol(std::clamp(vol_0_to_30, 0, 30));
 }
 
@@ -374,7 +406,7 @@ bool VitaPlatform::prompt_text_input(const std::string& title,
                                      std::string& out_text) {
     uint16_t title_u16[64]{};
     uint16_t init_u16[128]{};
-    uint16_t out_u16[128]{};
+    uint16_t out_u16[513]{};
 
     auto to_u16 = [](const std::string& s, uint16_t* dst, size_t max_len) {
         size_t n = std::min(s.size(), max_len - 1);
@@ -391,7 +423,9 @@ bool VitaPlatform::prompt_text_input(const std::string& title,
     param.type = SCE_IME_TYPE_BASIC_LATIN;
     param.option = 0;
     param.title = title_u16;
-    param.maxTextLength = 64;
+    const bool secret=title=="Personal iiDB key";
+    param.maxTextLength=secret?512:64;
+    if(secret)param.textBoxMode=SCE_IME_DIALOG_TEXTBOX_MODE_PASSWORD;
     param.initialText = init_u16;
     param.inputTextBuffer = out_u16;
 
@@ -416,7 +450,7 @@ bool VitaPlatform::prompt_text_input(const std::string& title,
     if (res.button != SCE_IME_DIALOG_BUTTON_ENTER) return false;
 
     std::string ascii;
-    for (size_t i = 0; i < 128 && out_u16[i] != 0; ++i) {
+    for (size_t i = 0; i < 512 && out_u16[i] != 0; ++i) {
         uint16_t ch = out_u16[i];
         if (ch >= 32 && ch < 127) ascii.push_back(static_cast<char>(ch));
     }
@@ -459,7 +493,8 @@ std::string VitaPlatform::installed_runners_summary() {
     return list.empty() ? "None detected (Native Vita only)" : list;
 }
 
-void VitaPlatform::play_sfx(const std::string& sfx_name) {
+void VitaPlatform::play_sfx(const std::string& event) {
+    const auto sfx_name = ui_clip(event);
     if (!sound_enabled_ || audio_port_ < 0 || !audio_running_ || audio_mutex_ < 0) return;
     auto it = sfx_pcm_.find(sfx_name);
     if (it == sfx_pcm_.end() || it->second.empty()) return;

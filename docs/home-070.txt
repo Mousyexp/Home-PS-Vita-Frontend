@@ -1,0 +1,10 @@
+Home Vita 0.7.0 / COCOON001
+
+Install the VPK over Home with VitaShell. Back up ux0:data/Home before testing.
+The eight console frames are enabled by default for built-in players. External emulator apps control their own borders. No virtual buttons are drawn.
+
+In a game press Triangle on GB, GBC or GBA, or Start + Select on NES, SNES and Sega systems. Choose Border and press Cross. The choice is saved beside each game's progress as a .bezel file. Display switches between Integer and Fit. The image is drawn after the frame, so the borders never cover the picture.
+
+Original shell art uses the platform corner badges from the iiSU Alpha 7.5 APK assets/borders and the Cocoon iconshadow texture. These are custom gameplay frames. The mock previews show an original lighthouse illustration. They are not captures from a console. Each active frame uses a single 480x544 RGB565 texture (510 KiB before allocation padding). PNG decoding takes temporary memory.
+
+Rebuild using the instructions in home-069.txt. The eight prebuilt PNGs under assets/bezels are included. Optional artwork generation uses @napi-rs/canvas in build-tests/node_modules and node tools/make_bezels.cjs, then node tools/preview_bezels.cjs from the project root.

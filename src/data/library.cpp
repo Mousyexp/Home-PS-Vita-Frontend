@@ -8,6 +8,7 @@
 #include <initializer_list>
 #include <sstream>
 #include <unordered_map>
+#include <string_view>
 #include <unordered_set>
 
 #include "core/config.hpp"
@@ -50,6 +51,18 @@ std::vector<const GameItem*> LibraryData::items_in_folder(const std::string& fol
     std::vector<const GameItem*> out;
     const auto* f = find_folder(folder_id);
     if (!f) return out;
+    out.reserve(f->item_ids.size());
+    if(f->item_ids.size()>=32 && games.size()>=64){
+        // Keep the index local so rescans cannot leave dangling views.
+        std::unordered_map<std::string_view,const GameItem*> index;
+        index.reserve(games.size());
+        for(const auto& game:games)index.emplace(game.id,&game);
+        for(const auto& id:f->item_ids){
+            auto it=index.find(id);
+            if(it!=index.end())out.push_back(it->second);
+        }
+        return out;
+    }
     for (const auto& gid : f->item_ids) {
         if (const auto* g = find_game(gid)) out.push_back(g);
     }

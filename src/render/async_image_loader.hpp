@@ -7,8 +7,8 @@
 
 #include "render/image_loader.hpp"
 
-#ifndef __vita__
 #include <atomic>
+#ifndef __vita__
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -48,7 +48,7 @@ private:
     int thread_uid_ = -1;
     int mutex_uid_ = -1;
     int sema_uid_ = -1;
-    volatile bool running_ = false;
+    std::atomic<bool> running_{false};
 #else
     std::thread worker_;
     std::mutex mtx_;
@@ -56,6 +56,8 @@ private:
     std::atomic<bool> running_{false};
 #endif
 
+    // Bound the entire pipeline, including decoded images waiting for the GPU.
+    static constexpr size_t max_in_flight = 3;
     std::deque<std::string> pending_;
     std::unordered_set<std::string> in_flight_;
     std::deque<DecodedImageResult> ready_;

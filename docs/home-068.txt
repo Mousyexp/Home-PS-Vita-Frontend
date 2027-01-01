@@ -1,0 +1,19 @@
+﻿Home Vita 0.6.8 • COCOON001
+
+Back up ux0:data/Home before installing this update with VitaShell. Welcome runs once on this version, including upgrades. Reopen it from Settings > Welcome & phone setup.
+
+Fresh installs start with Category. Existing organization is preserved when a previous categories file exists. Choose System to use console folders. In Category, tick folders with Cross and use Start to advance through game assignment. Retro groups pre-DS games by system unless you choose Show individually.
+
+Phone pairing
+Connect both devices to the same trusted private Wi-Fi. Highlight iiDB artwork and press Cross. Scan the temporary QR code with your phone camera. Allow local network access if requested. On the page, open iiSU Accounts, copy your personal key and paste it into the pairing form. Tap Save to my Vita. A code expires after three minutes or when you leave the row. The phone page uses local HTTP, so avoid public networks. The key payload is encrypted. Home stores it in plain text at ux0:data/Home/iidb.key. Keep backups private. The saved indicator confirms storage only. Run a scrape to check the account. Triangle lets you enter a key directly, or skip this step for fallback sources.
+
+Built-in players
+Use extracted .gb, .gbc or .gba files. Explicit per-game choices take priority. Triangle on a tile > Change Player switches the emulator. During play Triangle pauses. Use the pause menu for a save state, loading, integer or fit scaling, reset and Save and return to Home. Battery files, real-time clock data when available, and states are separate from external players and keyed by ROM path. Avoid moving a ROM without backing up saves.
+
+Game details
+Cross plays. Square opens details. Use L/R for Media, Achievements and Activity Log. Tap the image stack for screenshots. Up/Down rates the game and Triangle edits your own review. Square toggles the full artwork view.
+
+Build notes
+Gambatte uses libretro/gambatte-libretro bebd10c8c15ea032b68abc9463d831e8c9e5db8b. Build with make -C build-tests/gambatte platform=vita. Follow docs/gba.md for gpSP. Build both libraries before configuring CMake with VitaSDK. The build renames Gambatte exports to keep the two cores separate.
+The QR generator is Nayuki v1.8.0. The pairing page bundles SJCL 1.0.8. Notices are in the source files and assets/sjcl-license.txt.
+Catalog metadata from https://iidb.iisu.network/ is CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Home combines catalog fields with fallback sources. Artwork and soundbites have separate rights.

@@ -68,6 +68,9 @@ UserLibraryMeta load_user_meta(const std::string& data_root) {
                     if (!id.empty() && ep > 0) out.last_played_epoch[id] = ep;
                 } catch (...) {}
             }
+        } else if (key == "folder_item") {
+            auto bar = val.find('|');
+            if (bar != std::string::npos) out.folder_order[val.substr(0,bar)].push_back(val.substr(bar+1));
         } else if (key == "home_order") {
             out.home_order.clear();
             std::stringstream ss(val);
@@ -117,6 +120,9 @@ bool save_user_meta(const std::string& data_root, const UserLibraryMeta& meta) {
             if (ep > 0) ofs << "last_played=" << sanitize_id(id) << "|" << ep << "\n";
         }
 
+        for (const auto& [folder, ids] : meta.folder_order)
+            for (const auto& id : ids)
+                ofs << "folder_item=" << sanitize_id(folder) << "|" << sanitize_id(id) << '\n';
         if (!meta.home_order.empty()) {
             ofs << "home_order=";
             for (size_t i = 0; i < meta.home_order.size(); ++i) {

@@ -68,7 +68,7 @@ GxmRenderer::~GxmRenderer() { shutdown(); }
 
 bool GxmRenderer::init(const std::string& asset_root) {
     if (initialized_) return true;
-    vita2d_init_advanced(8 * 1024 * 1024);
+    vita2d_init_advanced_with_msaa(8 * 1024 * 1024, SCE_GXM_MULTISAMPLE_2X);
     vita2d_set_vblank_wait(1);
     initialized_ = true;
 
@@ -228,7 +228,7 @@ bool GxmRenderer::init_glass_gxp(const std::string& asset_root) {
     }
     if (sceGxmShaderPatcherCreateFragmentProgram(
             patcher, glass_fp_id_, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4,
-            SCE_GXM_MULTISAMPLE_NONE, &blend, vp_prog, &glass_fp_) != 0) {
+            SCE_GXM_MULTISAMPLE_2X, &blend, vp_prog, &glass_fp_) != 0) {
         return false;
     }
 
@@ -305,6 +305,25 @@ void GxmRenderer::drain_deferred_frees(bool force_all) {
             ++it;
         }
     }
+}
+
+TextureId GxmRenderer::create_coverage(int w,int h,const uint8_t* mask) {
+    if(w<=0 || h<=0 || !mask)return kInvalidTexture;
+    // GXM swizzles are ABGR. R111 maps coverage to alpha, keeping RGB white.
+    vita2d_texture_set_alloc_memblock_type(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE);
+    auto* tex=vita2d_create_empty_texture_format(w,h,SCE_GXM_TEXTURE_FORMAT_U8_R111);
+    if(!tex)return IRenderer::create_coverage(w,h,mask);
+    auto stride=vita2d_texture_get_stride(tex);
+    auto* dst=static_cast<uint8_t*>(vita2d_texture_get_datap(tex));
+    if(!dst || stride!=static_cast<unsigned>(w)){
+        vita2d_free_texture(tex);
+        return IRenderer::create_coverage(w,h,mask);
+    }
+    std::memcpy(dst,mask,size_t(w)*h);
+    vita2d_texture_set_filters(tex,SCE_GXM_TEXTURE_FILTER_LINEAR,SCE_GXM_TEXTURE_FILTER_LINEAR);
+    auto id=next_tex_id_++;
+    textures_[id]=tex;
+    return id;
 }
 
 TextureId GxmRenderer::create_texture_rgba(int width, int height, const uint8_t* rgba_pixels) {
@@ -464,7 +483,16 @@ void GxmRenderer::draw_rect_outline(Rect r, Color color, float thickness, float 
     vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, n);
 }
 
+float GxmRenderer::aspect(TextureId id) const {
+    auto it = textures_.find(id);
+    return it == textures_.end() ? 1.f : float(vita2d_texture_get_width(it->second)) / vita2d_texture_get_height(it->second);
+}
+
 void GxmRenderer::draw_textured_rect(Rect r, TextureId tex, Color tint, float corner_radius) {
+    draw_crop(r,tex,tint,corner_radius,{0,0,1,1});
+}
+
+void GxmRenderer::draw_crop(Rect r,TextureId tex,Color tint,float corner_radius,Rect uv) {
     auto it = textures_.find(tex);
     if (it == textures_.end() || !it->second) {
         draw_rect(r, tint, corner_radius);
@@ -476,14 +504,14 @@ void GxmRenderer::draw_textured_rect(Rect r, TextureId tex, Color tint, float co
     float th = static_cast<float>(vita2d_texture_get_height(vt));
     if (tw <= 0 || th <= 0) return;
     if (m.w <= 0 || m.h <= 0 || tint.a <= 0) return;
-    if (corner_radius > 1.f && !in_blur_capture_) {
+    if ((corner_radius > 1.f && !in_blur_capture_) || uv.w!=1.f || uv.h!=1.f) {
         auto* v = static_cast<vita2d_texture_vertex*>(
             vita2d_pool_memalign(sizeof(vita2d_texture_vertex) * rounded::fill_count, 16));
         if (!v) return;
         const float u = 1.f / m.w, w = 1.f / m.h;
         int n = 0;
         rounded::fill(m, corner_radius, [&](float x, float y) {
-            v[n++] = {x, y, .5f, (x-m.x)*u, (y-m.y)*w};
+            v[n++] = {x, y, .5f, uv.x+(x-m.x)*u*uv.w, uv.y+(y-m.y)*w*uv.h};
         });
         vita2d_draw_array_textured(vt, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, n, tint.to_abgr8());
         return;

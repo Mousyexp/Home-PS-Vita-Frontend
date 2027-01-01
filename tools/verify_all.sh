@@ -37,7 +37,7 @@ root = Path(sys.argv[1])
 expected = [
     ("sce_sys/icon0.png", (128, 128)),
     ("sce_sys/livearea/contents/bg.png", (840, 500)),
-    ("sce_sys/livearea/contents/startup.png", (280, 158)),
+    ("sce_sys/livearea/contents/frame1.png", (840, 414)),
 ]
 with zipfile.ZipFile(root / "build-vita/cocoon-vita.vpk") as package:
     names = package.namelist()
@@ -49,8 +49,9 @@ with zipfile.ZipFile(root / "build-vita/cocoon-vita.vpk") as package:
         raise SystemExit("VPK does not contain the new executable")
     for rel, size in expected:
         with Image.open(io.BytesIO(package.read(rel))) as image:
-            if image.size != size or image.mode != "P":
-                raise SystemExit(f"{rel} must be {size} PNG8 (mode P)")
+            mode = "RGBA" if rel.endswith("frame1.png") else "P"
+            if image.size != size or image.mode != mode:
+                raise SystemExit(f"{rel} must be {size} (mode {mode})")
             image.verify()
     for path in (root / "assets").rglob("*"):
         if not path.is_file():

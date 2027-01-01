@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -464,7 +465,15 @@ int main() {
           "psgm:play?titleid=EMU4VPLUS&core=chimerasnes&rom=ux0:roms/snes/Chrono%20%28USA%29.sfc");
 
     auto snes_choices = available_players_for_platform(PlatformKind::Snes);
-    CHECK(snes_choices.size() >= 3 && snes_choices[1].core_name == "chimerasnes");
+    CHECK(snes_choices.size() >= 3);
+    CHECK(std::any_of(snes_choices.begin(),snes_choices.end(),[](auto& c){return c.core_name=="chimerasnes";}));
+#ifdef HOME_CONSOLES
+    for(auto platform:{PlatformKind::Nes,PlatformKind::Snes,PlatformKind::Genesis}){
+        auto options=available_players_for_platform(platform);
+        CHECK(options.size()>=2 && options.front().backend==LaunchBackend::EmbeddedConsole);
+        CHECK(std::any_of(options.begin(),options.end(),[](auto& c){return c.backend==LaunchBackend::RetroArch;}));
+    }
+#endif
     auto n64_choices = available_players_for_platform(PlatformKind::N64);
     CHECK(n64_choices.size() >= 2 && n64_choices[0].backend == LaunchBackend::DaedalusX64);
 
@@ -658,11 +667,19 @@ int main() {
         sm.cover_path = tmp_dir + "/p4g_cover.jpg";
         sm.hero_path = tmp_dir + "/p4g_hero.jpg";
         sm.logo_path = tmp_dir + "/p4g_logo.png";
-        sm.source = "IGDB+LaunchBox";
+        sm.source = "iiDB + IGDB";
+        sm.frames="test|100,240,";
+        sm.gallery="one.png|two.png|";
+        sm.box="box.png";
+        sm.sound="clip.audio";
         smap[sm.game_id] = sm;
         CHECK(save_scraped_meta(tmp_dir, smap));
         auto smap_in = load_scraped_meta(tmp_dir);
         CHECK(smap_in.count("PCSE00120") == 1);
+        CHECK(smap_in.at(sm.game_id).frames==sm.frames);
+        CHECK(smap_in.at(sm.game_id).gallery==sm.gallery);
+        CHECK(smap_in.at(sm.game_id).sound==sm.sound);
+        CHECK(smap_in.at(sm.game_id).box==sm.box);
         CHECK(smap_in["PCSE00120"].developer == "Atlus");
         CHECK(smap_in["PCSE00120"].logo_path == tmp_dir + "/p4g_logo.png");
     }

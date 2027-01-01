@@ -1,6 +1,11 @@
 #include "net/scraper.hpp"
 
 #include <zlib.h>
+#include "net/picojson.h"
+#ifdef __vita__
+#include <webp/demux.h>
+#include "render/image_loader.hpp"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -366,6 +371,7 @@ bool stream_parse_launchbox_zip(const std::string& zip_path,
                         e.platform = plat;
                         e.display_name = name;
                         e.norm_name = normalize_match_key(name);
+                        e.genre = extract_xml_tag(blk, "Genres");
                         e.developer = extract_xml_tag(blk, "Developer");
                         e.publisher = extract_xml_tag(blk, "Publisher");
                         std::string rdate = extract_xml_tag(blk, "ReleaseDate");
@@ -502,7 +508,7 @@ bool stream_parse_launchbox_zip(const std::string& zip_path,
             << sanitize_tsv_field(e.banner_file) << '\t'
             << sanitize_tsv_field(e.clear_logo_file) << '\t'
             << sanitize_tsv_field(e.screenshot_file) << '\t'
-            << sanitize_tsv_field(e.overview) << '\n';
+            << sanitize_tsv_field(e.overview) << '\t' << sanitize_tsv_field(e.genre) << '\n';
     }
     ofs.close();
     std::remove(out_tsv_path.c_str());
@@ -514,6 +520,7 @@ bool stream_parse_launchbox_zip(const std::string& zip_path,
     return ok;
 }
 
+#include "iidb.inc"
 }  // namespace
 
 std::string clean_game_title_for_scrape(const std::string& raw_title) {
@@ -741,6 +748,7 @@ bool load_launchbox_index(const std::string& data_root, LaunchBoxIndex& out) {
         e.clear_logo_file = cols[10];
         e.screenshot_file = cols[11];
         if (cols.size() >= 13) e.overview = cols[12];
+        if (cols.size() > 13) e.genre = cols[13];
         size_t idx = out.entries.size();
         std::string key = to_lower_ascii(e.platform) + "|" + e.norm_name;
         out.lookup[key] = idx;
@@ -833,6 +841,8 @@ std::unordered_map<std::string, ScrapedMetadata> load_scraped_meta(const std::st
         m.screenshot_path = cols[8];
         m.source          = cols[9];
         m.summary         = cols[10];
+        if (cols.size() > 11) m.genre = cols[11];
+        if(cols.size()>15){m.box=cols[12];m.frames=cols[13];m.gallery=cols[14];m.sound=cols[15];}
         out[m.game_id] = std::move(m);
     }
     return out;
@@ -858,7 +868,8 @@ bool save_scraped_meta(const std::string& data_root,
             << sanitize_tsv_field(m.logo_path) << '\t'
             << sanitize_tsv_field(m.screenshot_path) << '\t'
             << sanitize_tsv_field(m.source) << '\t'
-            << sanitize_tsv_field(m.summary) << '\n';
+            << sanitize_tsv_field(m.summary) << '\t' << sanitize_tsv_field(m.genre)
+            << '\t' << m.box << '\t' << m.frames << '\t' << m.gallery << '\t' << m.sound << '\n';
     }
     ofs.close();
     std::remove(dst.c_str());
@@ -986,7 +997,7 @@ void ScrapeWorker::start_launchbox_sync_only(const std::string& data_root) {
 }
 
 void ScrapeWorker::worker_main() {
-    ensure_dir_path(data_root_ + "/art/covers");
+    ensure_dir_path(data_root_ + "/art/icons");
     ensure_dir_path(data_root_ + "/art/banners");
     ensure_dir_path(data_root_ + "/art/logos");
     ensure_dir_path(data_root_ + "/art/screenshots");
@@ -1022,6 +1033,11 @@ void ScrapeWorker::worker_main() {
     }
 
     auto persisted = load_scraped_meta(data_root_);
+    std::string key;
+#ifdef __vita__
+    std::ifstream keys(data_root_+"/iidb.key");
+    if(source_mode_==ScrapeSourceMode::IgdbAndLaunchBox) keys>>key;
+#endif
 
     for (size_t i = 0; i < jobs_.size(); ++i) {
         if (cancel_.load()) break;
@@ -1033,7 +1049,7 @@ void ScrapeWorker::worker_main() {
         }
 
         std::string safe_id = safe_filename_id(job.game_id);
-        std::string cover_dst = data_root_ + "/art/covers/" + safe_id + ".jpg";
+
         std::string banner_dst = data_root_ + "/art/banners/" + safe_id + ".jpg";
         std::string logo_dst = data_root_ + "/art/logos/" + safe_id + ".png";
         std::string ss_dst = data_root_ + "/art/screenshots/" + safe_id + ".jpg";
@@ -1049,11 +1065,14 @@ void ScrapeWorker::worker_main() {
         bool used_lb = false;
         bool used_igdb = false;
 
+        ScrapedMetadata primary;
+        if(!key.empty()) primary=iidb_lookup(key,job.title,job.platform,data_root_+"/art/icons/"+safe_id+"-ii",cancel_,overwrite_existing_);
         // 1. Check LaunchBox local index first (fast, includes Clear Logo + Fanart Background + Box Front!)
         if (source_mode_ != ScrapeSourceMode::IgdbOnly && lb_idx.loaded) {
             if (const auto* lb = find_launchbox_match(lb_idx, job.title, job.platform)) {
                 used_lb = true;
                 if (!lb->overview.empty()) meta.summary = lb->overview;
+                meta.genre = lb->genre;
                 if (!lb->developer.empty()) meta.developer = lb->developer;
                 if (!lb->publisher.empty()) meta.publisher = lb->publisher;
                 if (!lb->release_year.empty()) meta.release_year = lb->release_year;
@@ -1092,15 +1111,41 @@ void ScrapeWorker::worker_main() {
             }
         }
 
+        if(!primary.hero_path.empty())banner_url.clear();
+        if(!primary.logo_path.empty())logo_url.clear();
+        if(!primary.screenshot_path.empty())ss_url.clear();
         bool got_any = false;
-        if (!cover_url.empty() && (overwrite_existing_ || !file_nonempty(cover_dst))) {
-            if (http_download_file(cover_url, cover_dst, nullptr, &cancel_, 20000)) {
-                meta.cover_path = cover_dst;
-                got_any = true;
+        // A box front is not a square launcher icon. Keep installed icons intact.
+        const auto icon_dst=data_root_+"/art/icons/"+safe_id+".jpg";
+        bool steam=false;
+        if(source_mode_==ScrapeSourceMode::IgdbAndLaunchBox && !cancel_.load() &&
+           (primary.cover_path.empty() || primary.hero_path.empty() || primary.logo_path.empty()) &&
+           (overwrite_existing_ || !file_nonempty(logo_dst) || !file_nonempty(banner_dst) || !file_nonempty(icon_dst))){
+            auto result=http_get("https://store.steampowered.com/api/storesearch/?l=english&cc=US&term="+url_encode_path(job.title),{},6500,128*1024);
+            std::string name;int64_t id=0;
+            auto at=result.body.find("\"items\"");
+            if(result.ok() && at!=std::string::npos && find_json_field_int(result.body,"id",id,at) &&
+               id>0 && id<100000000 && find_json_field_str(result.body,"name",name,at) &&
+               !normalize_match_key(name).empty() && normalize_match_key(name)==normalize_match_key(job.title)){
+                auto app=std::to_string(id);
+                auto base="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/"+app+"/";
+                auto fetch=[&](const std::string& url,const std::string& dst){
+                    if(cancel_.load() || (!overwrite_existing_ && file_nonempty(dst)))return false;
+                    if(!http_download_file(url,dst,nullptr,&cancel_,12000))return false;
+                    got_any=steam=true;return true;
+                };
+                if(primary.logo_path.empty() && fetch(base+"logo.png",logo_dst))logo_url.clear();
+                if(primary.hero_path.empty() && fetch(base+"library_hero.jpg",banner_dst))banner_url.clear();
+                if(primary.cover_path.empty() && !cancel_.load() && (overwrite_existing_ || !file_nonempty(icon_dst))){
+                    auto info=http_get("https://api.steamcmd.net/v1/info/"+app,{},6000,512*1024);
+                    std::string hash;
+                    if(info.ok() && find_json_field_str(info.body,"icon",hash) && hash.size()==40 &&
+                       hash.find_first_not_of("0123456789abcdefABCDEF")==std::string::npos)
+                        fetch("https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/"+app+"/"+hash+".jpg",icon_dst);
+                }
             }
-        } else if (file_nonempty(cover_dst)) {
-            meta.cover_path = cover_dst;
         }
+        if(file_nonempty(icon_dst))meta.cover_path=icon_dst;
 
         if (!banner_url.empty() && (overwrite_existing_ || !file_nonempty(banner_dst))) {
             if (http_download_file(banner_url, banner_dst, nullptr, &cancel_, 25000)) {
@@ -1132,7 +1177,39 @@ void ScrapeWorker::worker_main() {
         else if (used_lb) meta.source = "LaunchBox DB";
         else if (used_igdb) meta.source = "IGDB";
 
+        if(steam)meta.source=meta.source.empty()?"Steam":"Steam + "+meta.source;
+        if(!primary.title.empty()){
+            primary.source="iiDB"+(meta.source.empty()?std::string{}:" + "+meta.source);
+            if(primary.developer.empty()) primary.developer=meta.developer;
+            if(primary.publisher.empty()) primary.publisher=meta.publisher;
+            if(primary.release_year.empty()) primary.release_year=meta.release_year;
+            if(primary.cover_path.empty()) primary.cover_path=meta.cover_path;
+            if(primary.hero_path.empty()) primary.hero_path=meta.hero_path;
+            if(primary.logo_path.empty()) primary.logo_path=meta.logo_path;
+            if(primary.screenshot_path.empty()) primary.screenshot_path=meta.screenshot_path;
+            primary.summary=meta.summary; primary.genre=meta.genre; primary.game_id=job.game_id;
+            meta=primary; got_any=true;
+        }
+        if(cancel_.load())break;
         if (got_any || !meta.summary.empty()) {
+            auto old=persisted.find(job.game_id);
+            if(old!=persisted.end() && old->second.source.find("iiDB")==0 && source_mode_==ScrapeSourceMode::IgdbAndLaunchBox){
+                const auto& prev=old->second;
+                if(primary.title.empty()){
+                    auto fresh=meta;
+                    meta=prev;
+                    if(meta.summary.empty())meta.summary=fresh.summary;
+                    if(meta.genre.empty())meta.genre=fresh.genre;
+                    if(meta.cover_path.empty())meta.cover_path=fresh.cover_path;
+                    if(meta.hero_path.empty())meta.hero_path=fresh.hero_path;
+                    if(meta.logo_path.empty())meta.logo_path=fresh.logo_path;
+                    if(meta.screenshot_path.empty())meta.screenshot_path=fresh.screenshot_path;
+                }
+                if(meta.frames.empty())meta.frames=prev.frames;
+                if(meta.gallery.empty())meta.gallery=prev.gallery;
+                if(meta.box.empty())meta.box=prev.box;
+                if(meta.sound.empty())meta.sound=prev.sound;
+            }
             persisted[meta.game_id] = meta;
             save_scraped_meta(data_root_, persisted);
             std::lock_guard<std::mutex> lk(mu_);

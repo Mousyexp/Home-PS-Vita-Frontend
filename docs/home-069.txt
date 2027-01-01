@@ -1,0 +1,33 @@
+﻿Home Vita 0.6.9 • Retro players
+
+Back up ux0:data/Home before installing the VPK over Home with VitaShell. Games and commercial firmware are not included. Use your own extracted cartridges.
+
+Turn on Built-in cores in Settings > Welcome & phone setup > Retro players. Existing users who already enabled this option get the new players automatically. Individual Triangle > Change Player choices override the default. Keep the external player for archives, discs, 32X and unsupported formats.
+
+New player formats
+- FCEUmm for NES (.nes)
+- Snes9x 2005 for SNES (.sfc, .smc)
+- Genesis Plus GX for Mega Drive / Genesis (.md, .gen, .smd), Master System (.sms), Game Gear (.gg)
+- SMS and Game Gear are still listed under the existing Sega Genesis library. The scanner already includes both formats. The player accepts extracted cartridge files up to 8 MiB plus a 512-byte header.
+
+Press Start and Select together to pause these five systems. In the pause menu use Cross to choose and Circle to resume. Save and return to Home writes cartridge data before leaving. For Game Boy, Game Boy Color and Game Boy Advance, use Triangle to pause as before.
+
+NES uses Circle for A and Cross for B. SNES uses Circle for A, Cross for B, Square for Y, Triangle for X and L/R for shoulders. Mega Drive uses Square, Cross, Circle for A, B, C. Single player only. Pause for integer or fit scaling, reset and one manual state per game.
+
+Local progress is per ROM path. Files are stored in ux0:data/Home as nes-, snes-, md-, sms- and gg- followed by the path hash. Saves, clocks when available, manual states and scaling use separate .sav, .rtc, .state and .fit files. They are separate from external players. Keep the ROM path stable and exit with Save and return.
+
+PS1, N64 and Dreamcast retain their external players. Physical hardware and commercial game compatibility have not been tested.
+
+Rebuilding with VitaSDK
+Follow docs/gba.md and docs/home-068.txt for gpSP and Gambatte. The source archive includes the following core source trees. Run these commands before configuring CMake from the project root.
+
+    make -C build-tests/nes -f Makefile.libretro platform=vita
+    make -C build-tests/snes platform=vita
+    make -C build-tests/md -f Makefile.libretro platform=vita HAVE_CHD=0 MAX_ROM_SIZE=10485760 LOW_MEMORY=1 CODE_DEFINES=-DUSE_DYNAMIC_ALLOC
+
+CMake invokes tools/private_core.py with a host Python 3 interpreter to isolate core symbols. Set HOME_PYTHON to the interpreter path if needed. The Vita build uses the 10 MiB cartridge allocation in Genesis Plus GX only while loaded. Our change in libretro/libretro.c frees the allocation on deinit. Other emulator code and global data still add to the launcher footprint.
+
+FCEUmm https://github.com/libretro/libretro-fceumm/commit/dac51b8e48afffb0532190972b94e4a5aea7d6f1
+Snes9x 2005 https://github.com/libretro/snes9x2005/commit/a79dfe9047e7fec58808aefe48ad2bf499c7af11
+Genesis Plus GX https://github.com/libretro/Genesis-Plus-GX/commit/5d0164bc3f6795c84bc1f0035554743d14604acc
+See the respective source trees and license files. Personal test build.

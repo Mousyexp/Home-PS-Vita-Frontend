@@ -7,6 +7,17 @@
 
 namespace cocoon {
 
+// Keep repeated presses short enough to avoid stacking long effects.
+inline std::string ui_clip(const std::string& e) {
+    if (e=="page_change" || e=="iisu_menu_nav" || e=="hero_info_tab" || e=="log_cursor") return "navigate";
+    if (e=="back" || e=="iisu_exit_apps" || e=="hero_info_off" || e=="start_modal_close" ||
+        e=="toggle_off" || e=="place") return "iisu_close";
+    if (e=="folder_open" || e=="iisu_open_apps" || e=="hero_info_on" || e=="start_modal_open" ||
+        e=="status_open" || e=="toggle" || e=="pickup" || e=="select" || e=="iisu_context" ||
+        e=="iisu_game" || e=="iisu_app" || e=="iisu_rom") return "iisu_open";
+    return e;
+}
+
 enum class Action : uint32_t {
     None        = 0,
     Up          = 1u << 0,
@@ -83,6 +94,8 @@ public:
     virtual std::string data_root() const = 0;
     virtual bool is_vita_hardware_build() const = 0;
 
+    virtual int music_state() const { return 0; }
+    virtual void toggle_music() {}
     virtual void play_sfx(const std::string& sfx_name) = 0;
     virtual void set_sound_enabled(bool enabled) = 0;
 

@@ -1,0 +1,20 @@
+#define HOME_GB_PLAYER
+#define retro_deinit gb_retro_deinit
+#define retro_get_memory_data gb_retro_get_memory_data
+#define retro_get_memory_size gb_retro_get_memory_size
+#define retro_get_system_av_info gb_retro_get_system_av_info
+#define retro_init gb_retro_init
+#define retro_load_game gb_retro_load_game
+#define retro_reset gb_retro_reset
+#define retro_run gb_retro_run
+#define retro_serialize gb_retro_serialize
+#define retro_serialize_size gb_retro_serialize_size
+#define retro_set_audio_sample gb_retro_set_audio_sample
+#define retro_set_audio_sample_batch gb_retro_set_audio_sample_batch
+#define retro_set_environment gb_retro_set_environment
+#define retro_set_input_poll gb_retro_set_input_poll
+#define retro_set_input_state gb_retro_set_input_state
+#define retro_set_video_refresh gb_retro_set_video_refresh
+#define retro_unload_game gb_retro_unload_game
+#define retro_unserialize gb_retro_unserialize
+#include "player.cpp"

@@ -15,6 +15,7 @@ struct UserLibraryMeta {
     std::unordered_set<std::string> unfavorited_ids;
     std::unordered_map<std::string, int> playtime_seconds;
     std::unordered_map<std::string, int64_t> last_played_epoch;
+    std::unordered_map<std::string, std::vector<std::string>> folder_order;
     std::vector<std::string> home_order;  // Ordered item IDs from Edit Grid
 };
 

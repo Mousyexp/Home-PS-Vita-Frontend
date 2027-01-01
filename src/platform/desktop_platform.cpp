@@ -152,7 +152,8 @@ SystemTelemetry DesktopPlatform::telemetry() {
     return t;
 }
 
-void DesktopPlatform::play_sfx(const std::string& sfx_name) {
+void DesktopPlatform::play_sfx(const std::string& event) {
+    const auto sfx_name = ui_clip(event);
     if (!sound_enabled_ || audio_dev_ == 0) return;
     auto it = sfx_cache_.find(sfx_name);
     if (it == sfx_cache_.end()) {

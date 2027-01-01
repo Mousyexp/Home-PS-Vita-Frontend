@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 
 # Single source of truth for application display name and Vita identity
-set(APP_DISPLAY_NAME "Cocoon" CACHE STRING "User-facing launcher display name")
+set(APP_DISPLAY_NAME "Home" CACHE STRING "User-facing launcher display name")
 set(APP_TITLE_ID     "COCOON001" CACHE STRING "PS Vita 9-character Title ID")
-set(APP_VERSION      "00.52" CACHE STRING "PS Vita SFO version (MM.mm)")
+set(APP_VERSION      "00.71" CACHE STRING "PS Vita SFO version (MM.mm)")
 option(COCOON_DEFAULT_MOCK_MODE "Start in Mock Mode by default (useful for Vita3K daily testing)" OFF)
 
 project(cocoon-vita LANGUAGES CXX)
@@ -38,6 +38,7 @@ set(CORE_SOURCES
   src/data/library.cpp
   src/net/http_client.cpp
   src/net/scraper.cpp
+  src/net/pairing.cpp
   src/net/silk_pod.cpp
   src/theme/theme_loader.cpp
   src/platform/return_plugins.cpp
@@ -67,11 +68,58 @@ if(VITA)
     "${VITASDK}/arm-vita-eabi/include/freetype2"
   )
 
+  set(GPSP_DIR "${CMAKE_SOURCE_DIR}/build-tests/gpsp" CACHE PATH "Pinned gpSP checkout")
+  if(EXISTS "${GPSP_DIR}/gpsp_libretro_vita.a")
+    target_sources(${PROJECT_NAME} PRIVATE src/gba/player.cpp)
+    target_include_directories(${PROJECT_NAME} PRIVATE "${GPSP_DIR}/libretro/libretro-common/include")
+    target_compile_definitions(${PROJECT_NAME} PRIVATE HOME_GBA)
+    target_link_libraries(${PROJECT_NAME} "${GPSP_DIR}/gpsp_libretro_vita.a")
+  endif()
+  set(GB_LIB "${CMAKE_SOURCE_DIR}/build-tests/gambatte/gambatte_libretro_vita.a" CACHE FILEPATH "Gambatte Vita library")
+  if(EXISTS "${GB_LIB}" AND EXISTS "${GPSP_DIR}/gpsp_libretro_vita.a")
+    set(GB_OUT "${CMAKE_BINARY_DIR}/gb_home.a")
+    add_custom_command(OUTPUT "${GB_OUT}" COMMAND "${CMAKE_OBJCOPY}"
+      "--redefine-syms=${CMAKE_SOURCE_DIR}/src/gba/gb_symbols.txt" "${GB_LIB}" "${GB_OUT}"
+      DEPENDS "${GB_LIB}" src/gba/gb_symbols.txt VERBATIM)
+    add_custom_target(home_gb DEPENDS "${GB_OUT}")
+    add_dependencies(${PROJECT_NAME} home_gb)
+    target_sources(${PROJECT_NAME} PRIVATE src/gba/gb_player.cpp)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE HOME_GB)
+    target_link_libraries(${PROJECT_NAME} "${GB_OUT}" "${GPSP_DIR}/gpsp_libretro_vita.a")
+  endif()
+  set(CORE_DIR "${CMAKE_SOURCE_DIR}/build-tests")
+  if(EXISTS "${CORE_DIR}/nes/fceumm_libretro_vita.a" AND EXISTS "${CORE_DIR}/snes/snes9x2005_libretro_vita.a" AND EXISTS "${CORE_DIR}/md/genesis_plus_gx_libretro_vita.a" AND EXISTS "${GPSP_DIR}/gpsp_libretro_vita.a")
+    enable_language(C)
+    find_program(HOME_PYTHON NAMES python3 python REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+    function(home_console name lib)
+      set(out "${CMAKE_BINARY_DIR}/${name}_home.a")
+      set(src "${CORE_DIR}/${name}/${lib}_libretro_vita.a")
+      add_custom_command(OUTPUT "${out}" COMMAND "${HOME_PYTHON}" "${CMAKE_SOURCE_DIR}/tools/private_core.py"
+        "${name}" "${src}" "${out}" "${VITASDK}/bin/arm-vita-eabi-"
+        DEPENDS "${src}" tools/private_core.py VERBATIM)
+      add_custom_target(home_${name} DEPENDS "${out}")
+      add_dependencies(${PROJECT_NAME} home_${name})
+      target_link_libraries(${PROJECT_NAME} "${out}")
+    endfunction()
+    home_console(nes fceumm)
+    home_console(snes snes9x2005)
+    home_console(md genesis_plus_gx)
+    set(nescommon "${CORE_DIR}/nes/src/drivers/libretro/libretro-common")
+    set(mdcommon "${CORE_DIR}/md/libretro/libretro-common")
+    set_source_files_properties("${nescommon}/encodings/encoding_crc32.c" PROPERTIES INCLUDE_DIRECTORIES "${nescommon}/include")
+    set_source_files_properties("${mdcommon}/streams/file_stream_transforms.c" PROPERTIES INCLUDE_DIRECTORIES "${mdcommon}/include")
+    target_sources(${PROJECT_NAME} PRIVATE src/gba/console_player.cpp src/gba/console_cpu.c
+      "${nescommon}/encodings/encoding_crc32.c" "${mdcommon}/streams/file_stream_transforms.c")
+    target_compile_definitions(${PROJECT_NAME} PRIVATE HOME_CONSOLES)
+    target_link_libraries(${PROJECT_NAME} "${GPSP_DIR}/gpsp_libretro_vita.a")
+  endif()
+  target_sources(${PROJECT_NAME} PRIVATE src/net/qrcodegen.cpp)
   target_compile_definitions(${PROJECT_NAME} PRIVATE CURL_STATICLIB)
 
   target_link_libraries(${PROJECT_NAME}
     vita2d
     freetype
+    webpdemux webp
     png
     jpeg
     curl
@@ -125,6 +173,7 @@ if(VITA)
     FILE "${CMAKE_SOURCE_DIR}/sce_sys/icon0.png" sce_sys/icon0.png
     FILE "${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/bg.png" sce_sys/livearea/contents/bg.png
     FILE "${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/startup.png" sce_sys/livearea/contents/startup.png
+    FILE "${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/frame1.png" sce_sys/livearea/contents/frame1.png
     FILE "${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/template.xml" sce_sys/livearea/contents/template.xml
     FILE "${CMAKE_SOURCE_DIR}/assets" assets
     ${VPK_ASSET_ARGS}
@@ -180,6 +229,7 @@ else()
     src/data/library.cpp
     src/net/http_client.cpp
     src/net/scraper.cpp
+  src/net/pairing.cpp
     src/net/silk_pod.cpp
     src/theme/theme_loader.cpp
     src/platform/return_plugins.cpp
