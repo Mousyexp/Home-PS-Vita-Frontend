@@ -73,6 +73,10 @@ bool save_settings_and_state(const std::string& dir_path,
     ofs << "cursor_style=" << static_cast<int>(s.cursor_style) << "\n";
     ofs << "grid_rows=" << s.grid_rows << "\n";
     ofs << "page_mode=" << (s.page_mode ? 1 : 0) << "\n";
+    ofs << "iisu_dock=" << s.iisu_dock << "\n";
+    ofs << "hidden_widgets=" << s.hidden_widgets << "\n";
+    for (int i = 0; i < kWidgetCount; ++i)
+        ofs << "widget_" << i << "=" << static_cast<int>(s.widgets[i]) << "\n";
     ofs << "dock_on_top=" << (s.dock_on_top ? 1 : 0) << "\n";
     ofs << "show_info_before_launch=" << (s.show_info_before_launch ? 1 : 0) << "\n";
     ofs << "corner_hints=" << (s.corner_hints ? 1 : 0) << "\n";
@@ -121,6 +125,18 @@ bool load_settings_and_state(const std::string& dir_path,
     s.cursor_style = static_cast<CursorStyle>(std::clamp(parse_int(kv, "cursor_style", 0), 0, 2));
     s.grid_rows = std::clamp(parse_int(kv, "grid_rows", 2), 1, 5);
     s.page_mode = parse_bool(kv, "page_mode", true);
+    s.iisu_dock = parse_bool(kv, "iisu_dock", true);
+    constexpr int mask = (1 << kWidgetCount) - 1;
+    s.hidden_widgets = std::clamp(parse_int(kv, "hidden_widgets", 0), 0, mask);
+    WidgetOrder order{};
+    int seen = 0;
+    for (int i = 0; i < kWidgetCount; ++i) {
+        int kind = parse_int(kv, ("widget_" + std::to_string(i)).c_str(), -1);
+        if (kind < 0 || kind >= kWidgetCount || (seen & (1 << kind))) break;
+        order[i] = static_cast<Widget>(kind);
+        seen |= 1 << kind;
+    }
+    s.widgets = seen == mask ? order : LauncherSettings{}.widgets;
     s.dock_on_top = parse_bool(kv, "dock_on_top", false);
     s.show_info_before_launch = parse_bool(kv, "show_info_before_launch", true);
     s.corner_hints = parse_bool(kv, "corner_hints", true);

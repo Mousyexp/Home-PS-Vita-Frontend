@@ -1,16 +1,34 @@
 # Cocoon Vita (Single-Screen Layout)
 
-A clean-room C++20 port of the **Cocoon** single-screen launcher aesthetic and feature set for the **PlayStation Vita (`960×544`)** and **Desktop OpenGL 3.3** preview.
+A C++20 homebrew launcher for the PlayStation Vita (960 x 544), combining Cocoon and iiSU interface artwork with native controls. A desktop OpenGL build and a mock library are available for testing.
+
+## Home and widgets in 0.5.1
+
+- The iiSU dock opens **Home**, **Apps**, **Games**, **Trophies**, **Friends** and **Search**. Apps includes homebrew. Games omits homebrew. Trophies opens per-title details. Friends hands off to the Vita Friends application outside mock mode. Choose **Start > Settings > Dock Shortcuts** to restore the Cocoon Pods dock.
+- Open **Home** or **Start > Settings > Home Widgets**. Choose a widget with the D-pad or tap it. L and R move it, Triangle toggles its visibility on the banner, and Confirm opens it. The first two enabled widgets appear on the root banner. Docket, the hidden banner, edit mode and folders leave the grid unobstructed. The launcher saves the order and visibility in state.ini.
+- **Continue** opens the most recent game or the Games shelf if the history is empty. **Favorites** filters the library. **Playtime** opens Log with per-game activity. **Library** opens All Apps. **System** opens Quick Settings. **Gallery** opens Picnic. Confirm or tap a picture to toggle fullscreen.
+- In the Apps and Games shelves, Square opens details. In Search, tap the keyboard, clear button, platform filters or result cards. The first tap selects a different card, tapping the selected card launches it. Controller shortcuts still work. Media shows the available screenshot, banner and logo with an empty state for missing images.
+- The 18 launcher overlays share native layouts with iiSU images, cards, buttons or backdrops. The Vita keyboard and system applications keep their own UI. Light, dark and OLED themes use the corresponding light or dark artwork. The renderer uses time-based easing, damped motion and continuous rounded geometry.
+
+### Artwork and sound
+
+This build includes interface resources from Cocoon and [iiSU Alpha 7.5](https://github.com/iisu-network/iiSU/releases/tag/0.0.7.5). The iiSU resource names and conversions are in [tools/extract_iisu_assets.py](tools/extract_iisu_assets.py). Search uses the iiSU vector inside a launcher-specific badge. Physical Vita button labels are preserved. The new sounds cover opening and closing Home, the context menu, Friends, and launching apps, Vita games and ROMs. Use **Select > UI Sound SFX** to mute the interface.
+
+All converted assets are included. Building from source needs no Android package. To regenerate the resources from an authorized unpacked copy, use Python 3.10+, Pillow, FFmpeg and rsvg-convert. Original artwork and sounds belong to their respective creators.
+
+~~~sh
+python3 tools/extract_iisu_assets.py /path/to/unpacked-iiSU-Alpha-7.5
+~~~
 
 ## Core Architecture & Principles
 
 1. **Single Display-Name Configuration:** Set `-DAPP_DISPLAY_NAME="Cocoon"` once in `CMakeLists.txt` — it generates `core/config.hpp`, LiveArea `param.sfo`, window title, and `ux0:data/<DisplayName>/`.
 2. **Thin C++20 `IRenderer` (`No vitaGL`):**
    - **Desktop:** OpenGL 3.3 Core (`shaders/glsl/` with continuous SDF rounded shapes, SDF glowing cursor rings, and 2-pass Kawase blur).
-   - **PS Vita:** Native `SceGxm` (`src/render/gxm_renderer.cpp`) using `libvita2d` only for display/context/shader-patcher initialization, with **precompiled `.gxp` shaders** embedded in the `.vpk`.
+   - **PS Vita:** Native `SceGxm` (`src/render/gxm_renderer.cpp`) using `libvita2d` only for display/context/shader-patcher initialization, with optional precompiled .gxp shaders. The default build uses the SOLID material fallback when they are absent.
    - **No runtime `libshacccg.suprx` in the VPK:** Compile `shaders/cg/*.cg` → `shaders/gxp/*.gxp` on your dev machine inside Vita3K via `./tools/compile_shaders.sh` (place your own `libshacccg.suprx` in Vita3K's `ur0/data/` — **never commit it**).
    - **Cached Low-Res Blur + `SOLID` Performance Option:** Backdrop blur renders at `240×136` (`1/4` resolution) only when the hero or theme changes. Toggle `GLASS` / `SOLID` anytime in Settings or Quick Settings.
-3. **100% Placeholder Art & Audio:** All bundled icons, covers, wallpapers, LiveArea assets, OFL fonts, and synthesized WAV sound effects are generated procedurally by `tools/gen_placeholders.py` (zero ripped proprietary APK assets).
+3. **Assets** include the converted launcher graphics and UI sounds, bundled fonts, and sample art for mock games.
 4. **Vita3K Daily Testing + Mock Mode:**
    - Vita3K is an officially supported daily target (pinned in `tools/vita3k_pin.env`). Test both **Vulkan** and **OpenGL** renderers.
    - **Never treat Vita3K timings/FPS as real PS Vita performance.**
@@ -42,13 +60,13 @@ Cocoon automatically scans **RetroFlow Launcher** ROM folders (`ux0:data/RetroFl
 - **Square:** Single-Screen Game Info (Hero + 4-Tab Drawer: Info, Media, Vita Trophies, Activity Log)
 - **Triangle:** Item Context Menu (Launch, Game Info, Per-Game Player Picker, Favorite, Custom Folder, Move Tile)
 - **L / R Triggers:** Grid Zoom (`1–5` rows) or Tab/Platform Switching inside modals
-- **Start:** Start Menu (Search, Sort Order, Custom Folders, Edit Grid, Home Presets, Log Pod, Picnic Pod, Blur PoC, Settings)
+- **Start:** Start Menu (Search, Artwork, Silk, Sort, Custom Folders, Edit Grid, Presets, Log, Picnic, Settings and Rescan)
 - **Select:** Quick Settings Drawer (System Volume via `sceAVConfig`, `GLASS`/`SOLID`, Theme, Dock Position, RTL Theme Export, 2-step Sleep/Reboot)
 - **Front Touchscreen:** Tap tiles/dock/status pill/Game Info Play & tabs; swipe left/right on Home to step pages or items.
 
 ## Building
 
-### Desktop Preview (`960×544` OpenGL 3.3 + 17 Unit Test Suites)
+### Desktop Preview (`960×544` OpenGL 3.3 + 22 core test suites and launcher tests)
 ```sh
 cmake -S . -B build-desktop -DCMAKE_BUILD_TYPE=Release
 cmake --build build-desktop -j$(nproc)
@@ -59,6 +77,8 @@ ctest --test-dir build-desktop --output-on-failure
 ./build-desktop/cocoon-vita --blur-poc
 ```
 
+The home_tests target uses mock input, audio and a recording renderer. It checks all overlays in the three themes, spring motion at 30, 60 and 120 Hz, rounded-strip geometry, widget state, touch and launch-failure recovery. These checks do not measure console performance. For a live check, try rapid direction changes, opening a game from a filtered shelf and returning, toggling widgets, and a cold restart to confirm persistence.
+
 ### PS Vita `.vpk` (VitaSDK 2026.08+)
 ```sh
 export VITASDK=/path/to/vitasdk
@@ -68,7 +88,7 @@ cmake -S . -B build-vita \
   -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build build-vita -j$(nproc)
-# Output: build-vita/cocoon-vita.vpk
+# Outputs in build-vita/ include cocoon-vita.vpk and eboot.bin
 ```
 
 ### Compiling Cg Shaders to `.gxp` inside Vita3K (Dev Machine Only)

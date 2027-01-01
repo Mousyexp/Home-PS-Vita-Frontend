@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end verification: Desktop build + 19 unit tests + PS Vita VPK + shaderc VPK + VPK hygiene audit.
+# End-to-end verification: Desktop build + core and launcher tests + PS Vita VPK + shaderc VPK + VPK hygiene audit.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,25 +25,49 @@ cmake -S "$ROOT/tools/shaderc" -B "$ROOT/build-shaderc" \
 cmake --build "$ROOT/build-shaderc" -j"$(nproc)"
 
 echo "=== [4/4] Auditing VPK contents (zero .suprx/.skprx/.apk + PNG8 LiveArea) ==="
-if unzip -l "$ROOT/build-vita/cocoon-vita.vpk" | grep -iE '\.(suprx|skprx|apk)$'; then
-  echo "ERROR: Prohibited file found inside cocoon-vita.vpk!" >&2
-  exit 1
-fi
 python3 - "$ROOT" <<'PY'
+import io
 import sys
+import wave
+import zipfile
 from pathlib import Path
 from PIL import Image
+
 root = Path(sys.argv[1])
 expected = [
     ("sce_sys/icon0.png", (128, 128)),
     ("sce_sys/livearea/contents/bg.png", (840, 500)),
     ("sce_sys/livearea/contents/startup.png", (280, 158)),
 ]
-for rel, sz in expected:
-    im = Image.open(root / rel)
-    if im.size != sz or im.mode != "P":
-        raise SystemExit(f"ERROR: {rel} must be {sz} PNG8 (mode P), got {im.size} {im.mode}")
-print("LiveArea PNG8 audit passed (icon0 128x128, bg 840x500, startup 280x158).")
+with zipfile.ZipFile(root / "build-vita/cocoon-vita.vpk") as package:
+    names = package.namelist()
+    if package.testzip() or len(set(names)) != len(names):
+        raise SystemExit("VPK contains damaged files or duplicate entries")
+    if any(n.lower().endswith((".suprx", ".skprx", ".apk")) for n in names):
+        raise SystemExit("Android package or plugin found in VPK")
+    if package.read("eboot.bin") != (root / "build-vita/eboot.bin").read_bytes():
+        raise SystemExit("VPK does not contain the new executable")
+    for rel, size in expected:
+        with Image.open(io.BytesIO(package.read(rel))) as image:
+            if image.size != size or image.mode != "P":
+                raise SystemExit(f"{rel} must be {size} PNG8 (mode P)")
+            image.verify()
+    for path in (root / "assets").rglob("*"):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        data = package.read(rel)
+        if data != path.read_bytes():
+            raise SystemExit(f"Outdated VPK asset {rel}")
+        if rel.startswith("assets/ui/iisu_") and path.suffix == ".png":
+            with Image.open(io.BytesIO(data)) as image:
+                image.verify()
+        if path.suffix == ".wav":
+            with wave.open(io.BytesIO(data)) as audio:
+                fmt = (audio.getframerate(), audio.getnchannels(), audio.getsampwidth())
+                if fmt != (48000, 2, 2) or not audio.getnframes():
+                    raise SystemExit(f"Expected 48 kHz stereo PCM16 in {rel}")
+print("VPK executable, assets, audio, LiveArea and archive checks passed.")
 PY
 
 ls -lh "$ROOT/build-vita/cocoon-vita.vpk" "$ROOT/build-shaderc/cocoon_shaderc.vpk"

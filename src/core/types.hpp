@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -171,7 +172,16 @@ enum class ReturnPluginStatus {
     ConflictBothInstalled,  // Never allow both at once!
 };
 
+// Values are persisted in state.ini. Only append new widget kinds.
+enum class Widget { Continue, Favorites, Playtime, Library, System, Gallery, Count };
+inline constexpr int kWidgetCount = static_cast<int>(Widget::Count);
+using WidgetOrder = std::array<Widget, kWidgetCount>;
+
 struct LauncherSettings {
+    bool iisu_dock = true;
+    WidgetOrder widgets{Widget::Continue, Widget::Favorites, Widget::Playtime,
+                        Widget::Library, Widget::System, Widget::Gallery};
+    unsigned hidden_widgets = 0; // by kind, independent of display order
     ThemeMode theme_mode = ThemeMode::Light;  // Cocoon flagship crisp light tactile look (Dark & OLED selectable)
     int accent_index = 0;
     SurfaceMaterial surface_material = SurfaceMaterial::Glass;

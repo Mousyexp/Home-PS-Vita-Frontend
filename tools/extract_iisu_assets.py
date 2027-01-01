@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-Extract authentic iiSU toolbar icons, button glyphs, All Apps / Search screen art,
-and tile-switching SFX directly from an unpacked iiSU Android APK (iiSU-Alpha-7.5.apk).
+Extract iiSU toolbar icons, status and window graphics, and interface SFX directly from an unpacked iiSU Android APK (iiSU-Alpha-7.5.apk).
 
 Usage:
   python3 tools/extract_iisu_assets.py <path_to_unpacked_iisu_apk>
@@ -98,6 +97,38 @@ def make_iisu_glossy_search_icons(search_vec_xml: Path, out_normal: Path, out_se
     build_badge((86, 234, 255), (154, 92, 255), (112, 176, 255), (114, 98, 245)).save(out_sel, "PNG", optimize=True)
 
 
+def extract_window_art(apk_dir: Path, res: dict, ui_dir: Path):
+    # Native Vita windows share the Android components. Keep copies small enough
+    # to preload alongside the common surfaces at boot.
+    drawable = res["drawable"]
+
+    def source(name):
+        return apk_dir / drawable[name][-1]
+
+    for mode in ("light", "dark"):
+        dark = mode == "dark"
+        for key, name, size in (
+            ("detail", "detaildarkdots" if dark else "detaildots", (480, 272)),
+            ("card", "media_card_dark" if dark else "media_card", (388, 218)),
+            ("stack", "media_card_dark_combined" if dark else "media_card_combined", (300, 174)),
+            ("platforms", f"customize_platforms_hero_{mode}", (640, 174)),
+            ("source", f"iidb_source_dots_{mode}", (480, 150)),
+            ("theme", f"theme_reimagined_preview_{mode}", (640, 360)),
+            ("layout", f"layout_mode_standard_{mode}", (128, 128)),
+        ):
+            save_png(source(name), ui_dir / f"iisu_{key}_{mode}.png", size=size)
+
+    for name, size in (("no_rom_icon", 160), ("no_console_icon", 160), ("no_folder_icon", 160),
+                       ("scraper_folder", 96), ("bell_icon", 64), ("flat_friends", 80)):
+        save_png(source(name), ui_dir / f"iisu_{name}.png", fit_box=size)
+    save_png(apk_dir / "assets/iiSu/xmb-controller.png", ui_dir / "iisu_controller.png", fit_box=112)
+    for name, key in (("keyboard", "ic_keyboard_black_24dp"), ("back", "ic_arrow_back_black_24"),
+                      ("wifi", "ic_wifi_status"), ("camera", "ic_image_widget_camera"),
+                      ("clear", "ic_clear_black_24"), ("clock", "ic_clock_black_24dp"),
+                      ("play", "expand_circle_right_24")):
+        cocoon_ex.rasterize_vector(source(key), ui_dir / f"iisu_{name}.png", size=64, force_white=True)
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: python3 tools/extract_iisu_assets.py <unpacked_iisu_apk_dir>")
@@ -132,6 +163,15 @@ def main():
         )
     print("[iiSU Toolbar] Ripped all glossy 3D toolbar icons (Apps, Search, Home, Games, Trophies, Friends + Selected states)")
 
+    # White status artwork can be tinted by the launcher in either theme.
+    for key in ("battery_10", "battery_20", "battery_50", "battery_80", "battery_100",
+                "battery_charging_10", "battery_charging_30", "battery_charging_50",
+                "battery_charging_80", "battery_100_charged", "flat_home", "flat_apps",
+                "flat_rom", "flat_retro"):
+        paths = res["drawable"].get(key)
+        if paths:
+            save_png(apk_dir / paths[-1], ui_dir / f"iisu_{key}.png", fit_box=80)
+
     # 2. Rip iiSU button & shoulder glyphs (for bigger, cleaner corner pills!)
     glyph_map = {
         "iisu_lb.png":      "lb_button",
@@ -148,16 +188,17 @@ def main():
             save_png(apk_dir / res["drawable"][key][-1], ui_dir / dst_name, fit_box=64)
     print("[iiSU Glyphs] Ripped LB/RB/LT/RT & face button glyphs")
 
-    # 3. Rip iiSU All Apps & Search screen backdrops & header hero collages!
-    if "customize_apps_hero_light" in res["drawable"]:
-        save_png(apk_dir / res["drawable"]["customize_apps_hero_light"][-1], ui_dir / "iisu_apps_hero_light.png", size=(960, 204))
-    if "customize_apps_hero_dark" in res["drawable"]:
-        save_png(apk_dir / res["drawable"]["customize_apps_hero_dark"][-1], ui_dir / "iisu_apps_hero_dark.png", size=(960, 204))
-    if "dots" in res["drawable"]:
-        save_png(apk_dir / res["drawable"]["dots"][-1], ui_dir / "iisu_dots_light.png", size=(960, 544))
-    if "darkdots" in res["drawable"]:
-        save_png(apk_dir / res["drawable"]["darkdots"][-1], ui_dir / "iisu_dots_dark.png", size=(960, 544))
-    print("[iiSU Screens] Ripped All Apps hero collages & dotted light/dark backdrops (960x544)")
+    # Keep one small collage per screen and theme. Dotted backgrounds are shared.
+    for theme in ("light", "dark"):
+        for screen in ("apps", "games", "home"):
+            paths = res["drawable"].get(f"customize_{screen}_hero_{theme}")
+            if paths:
+                save_png(apk_dir / paths[-1], ui_dir / f"iisu_{screen}_hero_{theme}.png", size=(960, 204))
+        dots = res["drawable"].get("darkdots" if theme == "dark" else "dots")
+        if dots:
+            save_png(apk_dir / dots[-1], ui_dir / f"iisu_dots_{theme}.png", size=(960, 544))
+
+    extract_window_art(apk_dir, res, ui_dir)
 
     # 4. Rip iiSU Tile-Switching SFX (Navigation.wav -> navigate.wav) + All Apps & Keyboard SFX!
     iisu_sfx = {
@@ -166,12 +207,23 @@ def main():
         "iisu_exit_apps.wav": ("Exit ConsolesApps.wav",   0.0),
         "iisu_key_click.wav": ("Key Click.wav",           1.0),
         "iisu_menu_nav.wav":  ("Menu Navigate.wav",       0.0),
+        "iisu_open.wav":      ("Open.wav",              0.0),
+        "iisu_close.wav":     ("Close.wav",             0.0),
+        "iisu_friends.wav":   ("Friends Tab.wav",       0.0),
+        "iisu_context.wav":   ("Open ContextMenu.wav",  0.0),
+        "iisu_app.wav":       ("Open App.wav",          0.0),
+        "iisu_rom.wav":       ("Open Rom.wav",          0.0),
+        "iisu_game.wav":      ("Open AppRom.wav",       0.0),
     }
+    converted = 0
     for dst_name, (src_rel, gain_db) in iisu_sfx.items():
         src = apk_dir / "assets" / src_rel
         if src.exists():
             convert_wav_48k_stereo(src, sfx_dir / dst_name, gain_db=gain_db)
-    print(f"[iiSU SFX] Ripped {len(iisu_sfx)} real iiSU 48kHz stereo WAV SFX (including Navigation.wav -> navigate.wav)")
+            converted += 1
+        else:
+            print(f"[WARN] Missing {src}")
+    print(f"[iiSU SFX] Converted {converted}/{len(iisu_sfx)} clips to 48 kHz stereo")
 
 
 if __name__ == "__main__":

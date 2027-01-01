@@ -19,24 +19,13 @@
 #include "render/renderer.hpp"
 #include "theme/theme_loader.hpp"
 #include "ui/theme.hpp"
+#include "ui/home_layout.hpp"
+#include "ui/window_layer.hpp"
 
 #include <array>
 #include <unordered_set>
 
 namespace cocoon {
-
-struct Spring1D {
-    float value = 0.0f;
-    float vel = 0.0f;
-    void reset(float v) { value = v; vel = 0.0f; }
-    void kick(float dv) { vel += dv; }
-    void step(float target, float stiffness, float damping, float dt) {
-        float clamped_dt = (dt > 0.025f) ? 0.025f : dt;
-        float force = (target - value) * stiffness - vel * damping;
-        vel += force * clamped_dt;
-        value += vel * clamped_dt;
-    }
-};
 
 enum class AppOverlay {
     None,
@@ -57,6 +46,7 @@ enum class AppOverlay {
     Diagnostics,
     SilkPod,
     Scrape,
+    Widgets,
 };
 
 struct StartupOptions {
@@ -125,6 +115,19 @@ private:
     void persist_state();
 
     void handle_input(const InputState& in, float dt_sec);
+    void open_shortcut(Shortcut action);
+    void open_shelf(Shelf shelf);
+    void open_game_details(int index, AppOverlay parent, int tab);
+    void update_widget_stats();
+    void handle_widget_input(const InputState& in);
+    void activate_widget(Widget kind);
+    void draw_iisu_panel(Rect rect, const ThemePalette& pal, float radius = 24);
+    void draw_iisu_backdrop(const ThemePalette& pal, const char* key, float alpha);
+    void draw_focus(Rect target, const ThemePalette& pal, float radius);
+    TextureId cover_or_icon(const GameItem& game);
+    void render_widgets(const ThemePalette& pal);
+    void render_widget(const ThemePalette& pal, Widget kind, Rect r, bool compact);
+    std::string fit_label(const std::string& text, float width, float size);
     void handle_home_input(const InputState& in);
     void handle_game_info_input(const InputState& in);
     void handle_start_menu_input(const InputState& in);
@@ -198,7 +201,7 @@ private:
     void render_toast(const ThemePalette& pal);
 
     IPlatform& platform_;
-    IRenderer& renderer_;
+    WindowLayer renderer_;
     StartupOptions startup_opts_{};
     AsyncImageLoader img_loader_{};
     ScrapeWorker scrape_worker_{};
@@ -245,7 +248,23 @@ private:
     bool game_info_tabs_open_ = false;
     int menu_cursor_ = 0;
     int settings_cursor_ = 0;
+    Shelf shelf_ = Shelf::Apps;
+    std::vector<int> drawer_indices_;
+    std::vector<TileHitBox> drawer_hits_;
+    float drawer_scroll_ = 0;
     int drawer_cursor_ = 0;
+    int detail_index_ = -1;
+    AppOverlay detail_parent_ = AppOverlay::None;
+    int log_cursor_ = 0;
+    std::vector<int> most_played_;
+    int widget_cursor_ = 0;
+    int recent_index_ = -1;
+    int favorites_ = 0;
+    int played_ = 0;
+    int64_t play_seconds_ = 0;
+    std::vector<TileHitBox> pinned_hits_;
+    Rect last_dock_rect_{};
+    bool photo_fullscreen_ = false;
     int preset_cursor_ = 0;
     int quick_cursor_ = 0;
     int picnic_cursor_ = 0;
@@ -253,11 +272,19 @@ private:
     int scan_cursor_ = 0;
     int silk_tab_ = 0;     // 0=Themes, 1=Assets
     int silk_cursor_ = 0;
+    bool scrape_cue_pending_ = false;
     bool launchbox_db_ready_ = false;
     bool sleep_armed_ = false;
     bool reboot_armed_ = false;
 
     // Search overlay state
+    const std::vector<const GameItem*>& search_results();
+    std::vector<const GameItem*> search_results_;
+    int cached_search_platform_ = -2;
+    std::string cached_query_;
+    Rect search_bar_{};
+    std::array<Rect,9> search_chips_{};
+    std::vector<TileHitBox> search_hits_;
     std::string search_query_;
     int search_platform_filter_ = -1;  // -1 = All
     int search_cursor_ = 0;
@@ -302,6 +329,13 @@ private:
 
     // Overlay entrance + menu row highlight glide + tab/carousel springs
     float overlay_anim_ = 1.0f;
+    AppOverlay closing_ = AppOverlay::None;
+    float search_scroll_ = 0;
+    Spring1D focus_x_, focus_y_;
+    bool focus_init_ = false;
+    bool replacing_window_ = false;
+    float toast_age_ = 0;
+    std::string last_toast_;
     Spring1D menu_hl_y_{};
     bool menu_hl_init_ = false;
     Spring1D picnic_slide_{};

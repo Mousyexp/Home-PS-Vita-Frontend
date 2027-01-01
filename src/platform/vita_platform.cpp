@@ -108,6 +108,8 @@ void VitaPlatform::preload_all_sfx() {
         "log_cursor", "log_select", "log_back",
         "picnic_cursor", "picnic_select", "picnic_back",
         "grub_hi", "grub_bye",
+        "iisu_open", "iisu_close", "iisu_context", "iisu_friends",
+        "iisu_app", "iisu_game", "iisu_rom",
         "iisu_open_apps", "iisu_exit_apps", "iisu_key_click", "iisu_menu_nav",
     };
     for (const char* name : kAllSfx) {
@@ -315,6 +317,8 @@ void VitaPlatform::poll_input(InputState& out, float dt_sec) {
     }
     out.touch_pressed = out.touch_down && !prev_touch_down_;
     out.touch_released = !out.touch_down && prev_touch_down_;
+    // sceTouchPeek has no contact coordinates in the release sample.
+    if (out.touch_released) out.touch_pos = prev_touch_pos_;
     if (out.touch_down && prev_touch_down_) {
         out.touch_delta = {out.touch_pos.x - prev_touch_pos_.x, out.touch_pos.y - prev_touch_pos_.y};
     }
@@ -497,6 +501,11 @@ bool VitaPlatform::consume_playtime_logs(std::vector<std::pair<std::string, int>
     out_entries = parse_val_played_log(text);
     sceIoRemove(path.c_str());
     return !out_entries.empty();
+}
+
+bool VitaPlatform::open_friends() {
+    // System app, never a game launch or an entry in play history.
+    return sceAppMgrLaunchAppByUri(0xFFFFF, "psgm:play?titleid=NPXS10006") >= 0;
 }
 
 LaunchResult VitaPlatform::launch_game(const GameItem& item, bool mock_mode) {

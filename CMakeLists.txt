@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 # Single source of truth for application display name and Vita identity
 set(APP_DISPLAY_NAME "Cocoon" CACHE STRING "User-facing launcher display name")
 set(APP_TITLE_ID     "COCOON001" CACHE STRING "PS Vita 9-character Title ID")
-set(APP_VERSION      "00.50" CACHE STRING "PS Vita SFO version (MM.mm)")
+set(APP_VERSION      "00.51" CACHE STRING "PS Vita SFO version (MM.mm)")
 option(COCOON_DEFAULT_MOCK_MODE "Start in Mock Mode by default (useful for Vita3K daily testing)" OFF)
 
 project(cocoon-vita LANGUAGES CXX)
@@ -45,6 +45,7 @@ set(CORE_SOURCES
   src/render/async_image_loader.cpp
   src/render/font_atlas.cpp
   src/ui/launcher_app.cpp
+  src/ui/home_widgets.cpp
 )
 
 if(VITA)
@@ -108,12 +109,9 @@ if(VITA)
   set(VITA_MAKE_FSELF_FLAGS "${VITA_MAKE_FSELF_FLAGS} -a 0x2808000000000000")
   set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d PARENTAL_LEVEL=1")
 
-  # Collect real Cocoon assets + any precompiled .gxp shaders (never bundle libshacccg.suprx!)
-  file(GLOB_RECURSE ASSET_FILES RELATIVE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/assets/*")
-  set(VPK_ASSET_ARGS "")
-  foreach(f ${ASSET_FILES})
-    list(APPEND VPK_ASSET_ARGS FILE "${CMAKE_SOURCE_DIR}/${f}" "${f}")
-  endforeach()
+  # vita-pack-vpk supports directory inputs. Passing hundreds of absolute
+  # filenames exceeds the Windows command line limit. Track changes separately.
+  file(GLOB_RECURSE ASSET_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/*")
 
   file(GLOB GXP_FILES RELATIVE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/shaders/gxp/*.gxp")
   foreach(g ${GXP_FILES})
@@ -128,8 +126,11 @@ if(VITA)
     FILE "${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/bg.png" sce_sys/livearea/contents/bg.png
     FILE "${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/startup.png" sce_sys/livearea/contents/startup.png
     FILE "${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/template.xml" sce_sys/livearea/contents/template.xml
+    FILE "${CMAKE_SOURCE_DIR}/assets" assets
     ${VPK_ASSET_ARGS}
   )
+  add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.vpk.out"
+    APPEND DEPENDS ${ASSET_FILES})
 else()
   # Desktop OpenGL 3.3 Core build (960x544 preview + unit tests)
   find_package(SDL2 REQUIRED)
@@ -190,4 +191,12 @@ else()
   )
   target_link_libraries(cocoon_tests PRIVATE ZLIB::ZLIB Threads::Threads)
   add_test(NAME cocoon_tests COMMAND cocoon_tests)
+
+  # Input and layout tests use a recording renderer and a mock platform.
+  set(HOME_TEST_SOURCES ${CORE_SOURCES})
+  list(REMOVE_ITEM HOME_TEST_SOURCES src/render/image_loader.cpp src/render/font_atlas.cpp)
+  add_executable(home_tests tests/test_home.cpp ${HOME_TEST_SOURCES})
+  target_include_directories(home_tests PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_BINARY_DIR}/generated")
+  target_link_libraries(home_tests PRIVATE ZLIB::ZLIB Threads::Threads)
+  add_test(NAME home_tests COMMAND home_tests WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 endif()

@@ -10,6 +10,7 @@
 
 #include "core/config.hpp"
 #include "render/image_loader.hpp"
+#include "render/rounded_strip.hpp"
 
 namespace cocoon {
 
@@ -411,101 +412,56 @@ Rect GxmRenderer::map_rect(Rect r) const {
 }
 
 void GxmRenderer::draw_rect(Rect r, Color color, float corner_radius) {
-    Rect m = map_rect(r);
-    uint32_t c = color.to_abgr8();
-    float rad = std::min(corner_radius, std::min(m.w, m.h) * 0.5f);
-    if (rad <= 2.0f || in_blur_capture_) {
-        vita2d_draw_rectangle(m.x, m.y, m.w, m.h, c);
+    if (r.w <= 0 || r.h <= 0 || color.a <= 0) return;
+    if (corner_radius <= 1.f || in_blur_capture_) {
+        Rect m = map_rect(r);
+        vita2d_draw_rectangle(m.x, m.y, m.w, m.h, color.to_abgr8());
         return;
     }
-    vita2d_draw_rectangle(m.x + rad, m.y, m.w - 2.0f * rad, m.h, c);
-    vita2d_draw_rectangle(m.x, m.y + rad, rad, m.h - 2.0f * rad, c);
-    vita2d_draw_rectangle(m.x + m.w - rad, m.y + rad, rad, m.h - 2.0f * rad, c);
-    vita2d_draw_fill_circle(m.x + rad, m.y + rad, rad, c);
-    vita2d_draw_fill_circle(m.x + m.w - rad, m.y + rad, rad, c);
-    vita2d_draw_fill_circle(m.x + rad, m.y + m.h - rad, rad, c);
-    vita2d_draw_fill_circle(m.x + m.w - rad, m.y + m.h - rad, rad, c);
+    draw_gradient_rect(r, color, color, corner_radius);
 }
 
 void GxmRenderer::draw_gradient_rect(Rect r, Color top, Color bottom, float corner_radius) {
-    Rect m = map_rect(r);
-    uint32_t c_top = top.to_abgr8();
-    uint32_t c_bot = bottom.to_abgr8();
-    float rad = std::min(corner_radius, std::min(m.w, m.h) * 0.5f);
-
-    if (rad <= 2.0f || in_blur_capture_) {
-        // 1-draw-call hardware linear gradient quad (zero banding, huge 60fps speedup on Vita!)
-        auto* v = static_cast<vita2d_color_vertex*>(
-            vita2d_pool_memalign(sizeof(vita2d_color_vertex) * 4, sizeof(vita2d_color_vertex)));
-        if (v) {
-            v[0] = {m.x,       m.y,       0.5f, c_top};
-            v[1] = {m.x + m.w, m.y,       0.5f, c_top};
-            v[2] = {m.x,       m.y + m.h, 0.5f, c_bot};
-            v[3] = {m.x + m.w, m.y + m.h, 0.5f, c_bot};
-            vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, 4);
-            return;
-        }
-    }
-
-    // Rounded vertical gradient in 3 lightweight strips + 4 corner circles (1/3 the vertex cost of 8 bands!)
-    Color mid{
-        (top.r + bottom.r) * 0.5f,
-        (top.g + bottom.g) * 0.5f,
-        (top.b + bottom.b) * 0.5f,
-        (top.a + bottom.a) * 0.5f,
-    };
-    uint32_t c_mid = mid.to_abgr8();
-    vita2d_draw_fill_circle(m.x + rad,       m.y + rad,       rad, c_top);
-    vita2d_draw_fill_circle(m.x + m.w - rad, m.y + rad,       rad, c_top);
-    vita2d_draw_fill_circle(m.x + rad,       m.y + m.h - rad, rad, c_bot);
-    vita2d_draw_fill_circle(m.x + m.w - rad, m.y + m.h - rad, rad, c_bot);
-    vita2d_draw_rectangle(m.x + rad, m.y, m.w - 2.0f * rad, rad + 0.5f, c_top);
-    vita2d_draw_rectangle(m.x + rad, m.y + m.h - rad, m.w - 2.0f * rad, rad, c_bot);
-
-    auto* v = static_cast<vita2d_color_vertex*>(
-        vita2d_pool_memalign(sizeof(vita2d_color_vertex) * 4, sizeof(vita2d_color_vertex)));
-    if (v) {
-        v[0] = {m.x,       m.y + rad,       0.5f, c_top};
-        v[1] = {m.x + m.w, m.y + rad,       0.5f, c_top};
-        v[2] = {m.x,       m.y + m.h - rad, 0.5f, c_bot};
-        v[3] = {m.x + m.w, m.y + m.h - rad, 0.5f, c_bot};
-        vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, 4);
+    if (r.w <= 0 || r.h <= 0 || (top.a <= 0 && bottom.a <= 0)) return;
+    const Rect m = map_rect(r);
+    const bool curved = corner_radius > 1.f && !in_blur_capture_;
+    const int count = curved ? rounded::fill_count : 4;
+    auto* v = static_cast<vita2d_color_vertex*>(vita2d_pool_memalign(sizeof(vita2d_color_vertex) * count, 16));
+    if (!v) return;
+    const uint32_t first = top.to_abgr8(), last = bottom.to_abgr8();
+    if (curved) {
+        const float inv_h = 1.f / m.h;
+        int n = 0;
+        rounded::fill(m, corner_radius, [&](float x, float y) {
+            uint32_t color = first;
+            if (first != last) {
+                float t = (y-m.y) * inv_h;
+                color = Color{top.r+(bottom.r-top.r)*t, top.g+(bottom.g-top.g)*t,
+                              top.b+(bottom.b-top.b)*t, top.a+(bottom.a-top.a)*t}.to_abgr8();
+            }
+            v[n++] = {x, y, .5f, color};
+        });
     } else {
-        vita2d_draw_rectangle(m.x, m.y + rad, m.w, m.h - 2.0f * rad, c_mid);
+        v[0] = {m.x,       m.y,       .5f, first};
+        v[1] = {m.x + m.w, m.y,       .5f, first};
+        v[2] = {m.x,       m.y + m.h, .5f, last};
+        v[3] = {m.x + m.w, m.y + m.h, .5f, last};
     }
+    vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, count);
 }
 
 void GxmRenderer::draw_rect_outline(Rect r, Color color, float thickness, float corner_radius) {
-    float t = std::max(1.0f, thickness);
-    float rad = std::min(corner_radius, std::min(r.w, r.h) * 0.5f);
-    if (rad <= 2.0f || in_blur_capture_) {
-        draw_rect({r.x, r.y, r.w, t}, color);
-        draw_rect({r.x, r.y + r.h - t, r.w, t}, color);
-        draw_rect({r.x, r.y + t, t, std::max(0.0f, r.h - 2.0f * t)}, color);
-        draw_rect({r.x + r.w - t, r.y + t, t, std::max(0.0f, r.h - 2.0f * t)}, color);
-        return;
-    }
-    // Straight segments between corner tangents + smooth quarter-circle arcs
-    draw_rect({r.x + rad, r.y, std::max(0.0f, r.w - 2.0f * rad), t}, color);
-    draw_rect({r.x + rad, r.y + r.h - t, std::max(0.0f, r.w - 2.0f * rad), t}, color);
-    draw_rect({r.x, r.y + rad, t, std::max(0.0f, r.h - 2.0f * rad)}, color);
-    draw_rect({r.x + r.w - t, r.y + rad, t, std::max(0.0f, r.h - 2.0f * rad)}, color);
-
-    const uint32_t abgr = color.to_abgr8();
-    const float mid_r = std::max(1.0f, rad - t * 0.5f);
-    const float half_t = t * 0.5f;
-    const float cx[4] = {r.x + rad, r.x + r.w - rad, r.x + r.w - rad, r.x + rad};
-    const float cy[4] = {r.y + rad, r.y + rad, r.y + r.h - rad, r.y + r.h - rad};
-    const float a0[4] = {3.14159265f, 4.71238898f, 0.0f, 1.57079633f};
-    constexpr int kSteps = 3;
-    for (int corner = 0; corner < 4; ++corner) {
-        for (int s = 0; s <= kSteps; ++s) {
-            float ang = a0[corner] + (1.57079633f * static_cast<float>(s) / kSteps);
-            float px = cx[corner] + std::cos(ang) * mid_r;
-            float py = cy[corner] + std::sin(ang) * mid_r;
-            vita2d_draw_fill_circle(px, py, half_t, abgr);
-        }
-    }
+    if (r.w <= 0 || r.h <= 0 || color.a <= 0 || thickness <= 0) return;
+    const Rect m = map_rect(r);
+    const float scale = m.w / r.w;
+    auto* v = static_cast<vita2d_color_vertex*>(
+        vita2d_pool_memalign(sizeof(vita2d_color_vertex) * rounded::outline_count, 16));
+    if (!v) return;
+    const uint32_t tint = color.to_abgr8();
+    int n = 0;
+    rounded::outline(m, corner_radius * scale, std::max(1.f, thickness * scale),
+                     [&](float x, float y) { v[n++] = {x, y, .5f, tint}; });
+    vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, n);
 }
 
 void GxmRenderer::draw_textured_rect(Rect r, TextureId tex, Color tint, float corner_radius) {
@@ -519,6 +475,19 @@ void GxmRenderer::draw_textured_rect(Rect r, TextureId tex, Color tint, float co
     float tw = static_cast<float>(vita2d_texture_get_width(vt));
     float th = static_cast<float>(vita2d_texture_get_height(vt));
     if (tw <= 0 || th <= 0) return;
+    if (m.w <= 0 || m.h <= 0 || tint.a <= 0) return;
+    if (corner_radius > 1.f && !in_blur_capture_) {
+        auto* v = static_cast<vita2d_texture_vertex*>(
+            vita2d_pool_memalign(sizeof(vita2d_texture_vertex) * rounded::fill_count, 16));
+        if (!v) return;
+        const float u = 1.f / m.w, w = 1.f / m.h;
+        int n = 0;
+        rounded::fill(m, corner_radius, [&](float x, float y) {
+            v[n++] = {x, y, .5f, (x-m.x)*u, (y-m.y)*w};
+        });
+        vita2d_draw_array_textured(vt, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, n, tint.to_abgr8());
+        return;
+    }
     vita2d_draw_texture_tint_scale(vt, m.x, m.y, m.w / tw, m.h / th, tint.to_abgr8());
 }
 
@@ -597,32 +566,21 @@ void GxmRenderer::draw_quad_perspective(const Vec2 pts[4], TextureId tex, Color 
     auto it = textures_.find(tex);
     if (it == textures_.end() || !it->second) return;
     vita2d_texture* vt = it->second;
-    float tw = static_cast<float>(vita2d_texture_get_width(vt));
-    float th = static_cast<float>(vita2d_texture_get_height(vt));
-    if (tw <= 0 || th <= 0) return;
-
-    // Render smooth perspective-tapered vertical slices (12 strips) for real 3D Cover Flow tilt on Vita!
-    constexpr int kSlices = 12;
-    uint32_t abgr = tint.to_abgr8();
-    for (int s = 0; s < kSlices; ++s) {
-        float u0 = static_cast<float>(s) / kSlices;
-        float u1 = static_cast<float>(s + 1) / kSlices;
-        float um = (u0 + u1) * 0.5f;
-
-        float x0 = pts[0].x + (pts[1].x - pts[0].x) * u0;
-        float x1 = pts[0].x + (pts[1].x - pts[0].x) * u1;
-        float top_y = pts[0].y + (pts[1].y - pts[0].y) * um;
-        float bot_y = pts[3].y + (pts[2].y - pts[3].y) * um;
-
-        float sw = std::max(1.0f, x1 - x0 + 0.5f);
-        float sh = std::max(1.0f, bot_y - top_y);
-        float src_x = u0 * tw;
-        float src_w = std::max(1.0f, (u1 - u0) * tw);
-
-        vita2d_draw_texture_tint_part_scale(
-            vt, x0, top_y, src_x, 0.0f, src_w, th,
-            sw / src_w, sh / th, abgr);
+    // A continuous strip follows both edges of the moving Cover Flow tile.
+    constexpr int slices = 12;
+    constexpr int count = 2 * (slices + 1);
+    auto* vertices = static_cast<vita2d_texture_vertex*>(
+        vita2d_pool_memalign(sizeof(vita2d_texture_vertex) * count, 16));
+    if (!vertices) return;
+    for (int i = 0; i <= slices; ++i) {
+        float u = static_cast<float>(i) / slices;
+        for (int row = 0; row <= 1; ++row) {
+            const auto& a = pts[row ? 3 : 0];
+            const auto& b = pts[row ? 2 : 1];
+            vertices[2*i+row] = {a.x+(b.x-a.x)*u, a.y+(b.y-a.y)*u, .5f, u, static_cast<float>(row)};
+        }
     }
+    vita2d_draw_array_textured(vt, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, vertices, count, tint.to_abgr8());
 }
 
 float GxmRenderer::measure_text(std::string_view text, float size_px, bool bold) {

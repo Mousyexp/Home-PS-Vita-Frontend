@@ -28,6 +28,7 @@ public:
 
     int get_system_volume() override;
     void set_system_volume(int vol_0_to_30) override;
+    bool open_friends() override;
     bool request_sleep() override;
     bool request_reboot() override;
     bool prompt_text_input(const std::string& title,

@@ -89,6 +89,7 @@ public:
     // Hardware controls (real Vita SDK on hardware, safe simulated behavior on Desktop)
     virtual int get_system_volume() { return 22; }
     virtual void set_system_volume(int /*vol_0_to_30*/) {}
+    virtual bool open_friends() { return false; }
     virtual bool request_sleep() { return false; }
     virtual bool request_reboot() { return false; }
     virtual bool prompt_text_input(const std::string& /*title*/,
